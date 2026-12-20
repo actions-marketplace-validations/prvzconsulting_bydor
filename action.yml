@@ -1,5 +1,5 @@
 name: 'Bydor Release Gate'
-description: 'Outside-in, black-box security and production-readiness gate for a live staging/preview URL. Requests go to your target URL, plus any login or webhook URL you configure; the browser also loads the third-party assets your page embeds. No telemetry.'
+description: 'Black-box pre-release security, compliance & QA gate for web, Salesforce, SAP Fiori & AI apps. Zero telemetry.'
 author: 'Bydor'
 branding:
   icon: shield
