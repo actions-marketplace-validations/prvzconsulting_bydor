@@ -366,7 +366,7 @@ export async function capture(o: CaptureOptions): Promise<{ text: string; summar
 
   const result = {
     meta: {
-      tool: 'bydor capture-ground-truth', capturedAt: new Date().toISOString(), node: process.version, playwright: '1.50.0',
+      tool: 'bydor capture-ground-truth', capturedAt: new Date().toISOString(), node: process.version, playwright: '1.66.1',
       throttleRequested: o.throttle, apexClass: o.apexClass,
       redaction: 'cookie values, tokens, session and org IDs, record IDs, emails and field values are replaced; query values are dropped; the site label is shown as <mydomain>',
       residualValueCheck: `${[...replaced].filter((v) => v.length >= 8).length} replaced strings; hard secrets checked: ${secrets.size}`,

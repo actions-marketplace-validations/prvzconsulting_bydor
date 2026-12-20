@@ -118,7 +118,13 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       working-directory: ${{ github.action_path }}
-      run: npx playwright install chromium --with-deps
+      # --with-deps needs a Playwright release that knows the runner's Ubuntu version. If the image is newer than
+      # the pinned Playwright, fall back to the browser alone (the runner image usually has the libraries already).
+      run: |
+        if ! npx playwright install chromium --with-deps; then
+          echo "::warning::'playwright install --with-deps' is not supported on this runner image; installing Chromium without OS packages."
+          npx playwright install chromium
+        fi
     - name: Install Chromium
       if: runner.os != 'Linux'
       shell: bash

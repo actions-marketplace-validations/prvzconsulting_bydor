@@ -5,7 +5,7 @@ Bydor is a **composite** GitHub Action: Node + Playwright run natively. It makes
 ## 1. Setup
 ```powershell
 npm install
-npx playwright install chromium     # one-time browser download (Playwright pinned to 1.50.0)
+npx playwright install chromium     # one-time browser download (Playwright pinned to 1.66.1)
 npm run build                        # tsc -> dist/ (composite action runs dist/index.js)
 ```
 > `dist/` must be **committed** to the repo: the composite action runs `dist/index.js` without a build step. Re-run `npm run build` before each commit that changes `src/`.
