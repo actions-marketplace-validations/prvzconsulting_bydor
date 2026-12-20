@@ -1,0 +1,431 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.pageCheckOrder = void 0;
+exports.mergeFindings = mergeFindings;
+exports.runScan = runScan;
+const playwright_1 = require("playwright");
+const types_1 = require("./types");
+const config_1 = require("./config");
+const auth_1 = require("./auth");
+const crawler_1 = require("./crawler");
+const secrets_1 = require("./checks/secrets");
+const headers_1 = require("./checks/headers");
+const cors_1 = require("./checks/cors");
+const api_qa_1 = require("./checks/api-qa");
+const dom_security_1 = require("./checks/dom-security");
+const layout_1 = require("./checks/layout");
+const hipaa_hygiene_1 = require("./checks/hipaa-hygiene");
+const payment_hygiene_1 = require("./checks/payment-hygiene");
+const privacy_a11y_1 = require("./checks/privacy-a11y");
+const wcag_1 = require("./checks/wcag");
+const fiori_hygiene_1 = require("./checks/fiori-hygiene");
+const salesforce_hygiene_1 = require("./checks/salesforce-hygiene");
+const ai_hygiene_1 = require("./checks/ai-hygiene");
+const phi_mask_1 = require("./utils/phi-mask");
+const async_1 = require("./utils/async");
+const origin_1 = require("./utils/origin");
+const network_guard_1 = require("./utils/network-guard");
+const origin_headers_1 = require("./utils/origin-headers");
+const probe_1 = require("./utils/probe");
+const VIEWPORTS = [
+    { name: 'desktop', width: 1440, height: 900 },
+    { name: 'mobile', width: 390, height: 844 },
+];
+const MAX_BODY = 5 * 1024 * 1024;
+// xhr/fetch text that is not JSON may be a stream of any length.
+const MAX_STREAM_BODY = 512 * 1024;
+const BODY_TIMEOUT_MS = 5_000;
+const TEXTUAL = /json|javascript|ecmascript|text\/|html|xml|multipart\/mixed/i;
+const BODY_TYPES = new Set(['document', 'script', 'xhr', 'fetch']);
+/** Run against every scanned page. */
+const PAGE_CHECKS = [
+    { name: 'secrets', category: 'secrets', run: secrets_1.checkSecrets },
+    { name: 'dom-security', category: 'dom', run: dom_security_1.checkDomSecurity },
+    // Before layout, which scrolls the page and switches lazy images to eager.
+    { name: 'payment-hygiene', category: 'pci', run: payment_hygiene_1.checkPaymentHygiene, module: 'pci' },
+    { name: 'hipaa-hygiene', category: 'hipaa', run: hipaa_hygiene_1.checkHipaaHygiene, module: 'hipaa' },
+    { name: 'privacy-a11y', category: 'gdpr', run: privacy_a11y_1.checkPrivacyA11y, module: 'gdpr' },
+    // Dormant unless the page is SAPUI5 (or --framework fiori).
+    { name: 'fiori-hygiene', category: 'fiori', run: fiori_hygiene_1.checkFioriHygiene },
+    // Dormant unless the page is Salesforce Experience Cloud / Lightning (or --framework salesforce).
+    { name: 'salesforce-hygiene', category: 'salesforce', run: salesforce_hygiene_1.checkSalesforceHygiene },
+    // Dormant unless the page talks to an LLM or holds a provider key in storage (or --framework ai).
+    { name: 'ai-hygiene', category: 'ai', run: ai_hygiene_1.checkAiHygiene },
+    // axe-core runs on the settled page, before layout scrolls it.
+    { name: 'wcag', category: 'a11y', run: wcag_1.checkWcag, module: 'a11y' },
+    { name: 'layout', category: 'layout', run: layout_1.checkLayout },
+];
+/** Names of the per-page checks in run order. Exposed so tests can pin the ordering (axe before layout). */
+const pageCheckOrder = () => PAGE_CHECKS.map((c) => c.name);
+exports.pageCheckOrder = pageCheckOrder;
+/** Run once for the whole origin. */
+const SITE_CHECKS = [
+    { name: 'headers', category: 'headers', run: headers_1.checkHeaders },
+    { name: 'cors', category: 'cors', run: cors_1.checkCors },
+    { name: 'api-qa', category: 'api', run: api_qa_1.checkApiQa },
+];
+function headerMap(arr) {
+    const map = {};
+    const cookies = [];
+    for (const { name, value } of arr) {
+        const k = name.toLowerCase();
+        if (k === 'set-cookie') {
+            cookies.push(...value.split('\n').filter(Boolean));
+            map[k] = map[k] ? `${map[k]}\n${value}` : value;
+        }
+        else {
+            map[k] = map[k] ? `${map[k]}, ${value}` : value;
+        }
+    }
+    return { map, cookies };
+}
+async function runChecks(checks, ctx) {
+    const all = [];
+    for (const c of checks) {
+        try {
+            all.push(...(await c.run(ctx)));
+        }
+        catch (e) {
+            all.push({
+                id: `${c.category}/check-error`,
+                category: c.category,
+                severity: 'warning',
+                title: `The ${c.name} check could not complete`,
+                detail: `Internal error: ${e.message}`,
+                remediation: 'Re-run the scan; if it persists, open an issue with the scan log.',
+            });
+        }
+    }
+    return all;
+}
+/** Collapses identical results from several pages into one finding that lists its routes. */
+function mergeFindings(findings) {
+    const merged = new Map();
+    for (const f of findings) {
+        const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, f.title, f.detail]);
+        const prev = merged.get(key);
+        if (!prev)
+            merged.set(key, { ...f, routes: [...(f.routes ?? [])] });
+        else
+            prev.routes = [...new Set([...(prev.routes ?? []), ...(f.routes ?? [])])];
+    }
+    return [...merged.values()];
+}
+/** Attributes a site-wide finding to the page(s) that produced the traffic it is about. */
+function routesFor(f, visits, entry) {
+    const tokens = new Set((f.location ?? '').split(' '));
+    const cookie = /cookie:(.+)$/.exec(f.location ?? '')?.[1];
+    const matches = (url) => tokens.has((0, secrets_1.redactUrl)(url)) || tokens.has((0, secrets_1.redactUrl)(url.split('?')[0]));
+    const routes = visits.filter((v) => cookie
+        ? v.resources.some((r) => r.setCookies.some((c) => c.startsWith(`${cookie}=`)))
+        : (f.category === 'cors' || f.category === 'api') && v.requests.some((r) => matches(r.url))).map((v) => v.route);
+    return routes.length ? [...new Set(routes)] : [entry];
+}
+async function loadVisit(openPage, vp, url, targetUrl, isEntry, idleMs = 8_000) {
+    const page = await openPage();
+    page.setDefaultTimeout(30_000);
+    const visit = {
+        route: (0, secrets_1.redactUrl)(url), url, isEntry, name: vp.name, width: vp.width, height: vp.height, page,
+        mainStatus: 0, mainHeaders: {}, mainSetCookies: [],
+        resources: [], requests: [], consoleMessages: [], cookies: [], consoleErrors: [], pageErrors: [],
+    };
+    const tasks = [];
+    const requests = new Map();
+    page.on('request', (req) => {
+        const entry = {
+            url: req.url(), method: req.method(), resourceType: req.resourceType(), responded: false,
+            isTarget: req.isNavigationRequest() && req.url() === targetUrl.split('#')[0],
+        };
+        requests.set(req, entry);
+        visit.requests.push(entry);
+    });
+    page.on('requestfailed', (req) => {
+        const entry = requests.get(req);
+        if (entry)
+            entry.failure = req.failure()?.errorText ?? 'request failed';
+    });
+    page.on('console', (m) => {
+        if (visit.consoleMessages.length < 500)
+            visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000) });
+        if (m.type() === 'error' && !/^Failed to load resource/i.test(m.text())) {
+            visit.consoleErrors.push(m.text().slice(0, 300));
+        }
+    });
+    page.on('websocket', (ws) => { (visit.webSockets ??= []).length < 20 && visit.webSockets.push(ws.url()); });
+    page.on('pageerror', (e) => visit.pageErrors.push(String(e.message ?? e).slice(0, 300)));
+    page.on('response', (resp) => {
+        const entry = requests.get(resp.request());
+        if (entry)
+            entry.responded = true;
+        tasks.push(captureResponse(resp, vp.name).then((c) => { if (c)
+            visit.resources.push(c); }));
+    });
+    let main;
+    try {
+        main = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    }
+    catch (e) {
+        await (0, async_1.withTimeout)(page.close(), 5_000).catch(() => { });
+        throw new Error(e.message.split('\n')[0]);
+    }
+    // A page held open by a stalled asset may never fire `load`, and one that streams or long-polls (a Salesforce
+    // /webruntime/log/metrics beacon, say) never goes network-idle. This wait covers both (idle implies load) with a
+    // limit, and the page is then scanned as it is.
+    await page.waitForLoadState('networkidle', { timeout: idleMs }).catch(() => { });
+    visit.url = page.url();
+    if (main) {
+        const h = headerMap(await (0, async_1.withTimeout)(main.headersArray(), 5_000).catch(() => []));
+        visit.mainStatus = main.status();
+        visit.mainHeaders = h.map;
+        visit.mainSetCookies = h.cookies;
+    }
+    // A page that keeps polling adds tasks forever, so settling is bounded as a whole.
+    const settle = async () => {
+        for (let seen = -1; seen !== tasks.length;) {
+            seen = tasks.length;
+            await Promise.allSettled(tasks);
+        }
+    };
+    await (0, async_1.withTimeout)(settle(), BODY_TIMEOUT_MS * 2).catch(() => { });
+    visit.cookies = (await (0, async_1.withTimeout)(page.context().cookies(), 5_000).catch(() => [])).filter((c) => !c.httpOnly).map(({ name, value }) => ({ name, value }));
+    return visit;
+}
+async function closeVisit(visit) {
+    // Closing aborts in-flight requests; that must not be recorded as a network failure.
+    visit.page.removeAllListeners('requestfailed');
+    await (0, async_1.withTimeout)(visit.page.close(), 5_000).catch(() => { });
+}
+function collectResources(visits) {
+    const seen = new Map();
+    for (const v of visits)
+        for (const r of v.resources) {
+            const k = `${r.method} ${r.url}`;
+            if (!seen.has(k))
+                seen.set(k, r);
+        }
+    return [...seen.values()];
+}
+function scrubFinding(f, secrets) {
+    const s = (t) => (0, auth_1.scrub)(t, secrets);
+    // Credentials first, then patient identifiers and card numbers, whichever check produced the text.
+    return (0, phi_mask_1.maskFinding)({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s) });
+}
+async function runScan(opts) {
+    // Filled as credentials become known; applied to everything that leaves this function.
+    const secrets = (0, auth_1.authSecrets)(opts.auth?.login?.password ?? opts.basicAuth?.password, []);
+    secrets.push(...Object.values(opts.extraHeaders).filter((v) => v.length >= 8));
+    const deadline = opts.deadlineMs ?? (5 + (opts.maxPages ?? 1)) * 60_000;
+    const abort = new AbortController();
+    try {
+        return await (0, async_1.withTimeout)(scan(opts, secrets, abort.signal), deadline, `Scan exceeded its ${Math.round(deadline / 1000)}s deadline; the target may be hanging.`);
+    }
+    catch (e) {
+        throw new Error((0, auth_1.scrub)(e.message, secrets));
+    }
+    finally {
+        abort.abort(); // closes the browser and cancels probes if the scan is still running
+    }
+}
+async function scan(opts, secrets, signal) {
+    const started = Date.now();
+    const log = (msg) => opts.log?.((0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(msg, secrets)));
+    const selection = opts.compliance ?? { auto: true, modules: types_1.COMPLIANCE_MODULES };
+    const framework = opts.framework ?? 'auto';
+    const pageChecks = PAGE_CHECKS.filter((c) => !c.module || selection.modules.includes(c.module));
+    let state = opts.auth?.storageStatePath ? (0, auth_1.loadStorageState)(opts.auth.storageStatePath) : undefined;
+    secrets.push(...(0, auth_1.authSecrets)(undefined, [state]));
+    const maxPages = opts.maxPages ?? 1;
+    // Fast mode: nothing waits longer than this for a request or spinner that is not finishing.
+    const stallMs = opts.fast ? 5_000 : undefined;
+    const idleMs = opts.fast ? 5_000 : 8_000;
+    if (opts.blockPrivateNetworks)
+        await (0, network_guard_1.assertPublicUrl)(opts.targetUrl);
+    const origin = new URL(opts.targetUrl).origin;
+    const authHeader = opts.basicAuth
+        ? { authorization: 'Basic ' + Buffer.from(`${opts.basicAuth.username}:${opts.basicAuth.password}`).toString('base64') }
+        : {};
+    // Extra headers / credentials are only ever sent to the target origin, never to third parties.
+    const sameOriginHeaders = { ...opts.extraHeaders };
+    const prober = (0, probe_1.createProber)({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal });
+    // Loaded before the browser starts, so a bad document fails fast.
+    const openapi = opts.openapi ? await (0, api_qa_1.loadSpec)(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin)) : undefined;
+    const hasCredentials = !!opts.basicAuth || Object.keys(sameOriginHeaders).some((k) => probe_1.CREDENTIAL_HEADER.test(k));
+    const makeContext = (site, visits, targetUrl) => ({
+        targetUrl,
+        origin: site,
+        visits,
+        resources: () => collectResources(visits),
+        openapi,
+        authenticated: !!opts.auth,
+        compliance: selection,
+        framework,
+        hasCredentials: hasCredentials && site === origin,
+        probe: prober(site),
+    });
+    const browser = await playwright_1.chromium.launch({ headless: true });
+    const stop = () => void browser.close().catch(() => { });
+    signal.addEventListener('abort', stop);
+    try {
+        signal.throwIfAborted();
+        const openPage = (context) => async () => {
+            const page = await context.newPage();
+            await (0, origin_headers_1.scopeHeaders)(page, origin, sameOriginHeaders);
+            return page;
+        };
+        const contexts = [];
+        for (const vp of opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS) {
+            const context = await browser.newContext({
+                viewport: { width: vp.width, height: vp.height },
+                httpCredentials: opts.basicAuth ? { ...opts.basicAuth, origin, send: 'always' } : undefined,
+                serviceWorkers: 'block',
+                acceptDownloads: false,
+                storageState: state,
+            }).catch(() => { throw new Error('The auth state could not be loaded into the browser (check the cookie entries).'); });
+            // tsx/esbuild may inject a __name helper into page.evaluate callbacks; define it in the page.
+            await context.addInitScript('window.__name = window.__name || ((f) => f);');
+            if (opts.blockPrivateNetworks)
+                await (0, network_guard_1.installNetworkGuard)(context);
+            contexts.push(context);
+            // Sign in once, then hand the session to the other viewport.
+            if (opts.auth?.login && contexts.length === 1) {
+                log('Signing in');
+                await (0, auth_1.performLogin)(context, opts.auth.login, openPage(context));
+                state = await context.storageState();
+                secrets.push(...(0, auth_1.authSecrets)(undefined, [state]));
+            }
+        }
+        const frontier = new crawler_1.Frontier(opts.targetUrl);
+        const pages = [];
+        const found = [];
+        const allVisits = [];
+        let crawlOrigin = origin;
+        // Pages scanned, plus loads wasted on redirects to an already scanned route.
+        let used = 0;
+        for (let url = frontier.next(); url && used < maxPages; url = frontier.next()) {
+            const isEntry = pages.length === 0;
+            const route = (0, secrets_1.redactUrl)(url);
+            const visits = [];
+            try {
+                log(`Loading ${route} (page ${pages.length + 1}, max ${maxPages})`);
+                const desktop = await loadVisit(openPage(contexts[0]), VIEWPORTS[0], url, opts.targetUrl, isEntry, idleMs);
+                visits.push(desktop);
+                const final = desktop.page.url();
+                if (isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await (0, auth_1.hasVisiblePasswordField)(desktop.page))) {
+                    throw new Error('Authentication was not accepted: the target redirected to a login form (expired auth state?).');
+                }
+                if (isEntry) {
+                    // Follow http->https or www redirects, but never wander off to another site (e.g. SSO).
+                    if ((0, crawler_1.sameSite)(final, opts.targetUrl))
+                        crawlOrigin = new URL(final).origin;
+                    if (crawlOrigin !== origin && (opts.basicAuth || Object.keys(sameOriginHeaders).length)) {
+                        log(`Warning: the target redirected to ${crawlOrigin}. Extra headers and Basic auth are only sent to ${origin}; use the final URL as the target to send them there.`);
+                    }
+                    frontier.claim(url, final);
+                }
+                else {
+                    const offSite = !(0, origin_1.isSameOrigin)(final, crawlOrigin);
+                    const duplicate = !offSite && !frontier.claim(url, final);
+                    if (duplicate)
+                        used++;
+                    if (offSite || duplicate || !/html/i.test(desktop.mainHeaders['content-type'] ?? '')) {
+                        log(`Skipping ${route}: redirected off-site, already scanned, or not an HTML page`);
+                        await closeVisit(desktop);
+                        continue;
+                    }
+                }
+                if (contexts[1])
+                    visits.push(await loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs));
+                // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
+                for (const v of visits) {
+                    await (0, fiori_hygiene_1.prepareUi5)(v, framework, stallMs);
+                    await (0, salesforce_hygiene_1.prepareSalesforce)(v, framework, stallMs);
+                    await (0, ai_hygiene_1.prepareAi)(v, framework, stallMs);
+                }
+            }
+            catch (e) {
+                const reason = e.message;
+                for (const v of visits)
+                    await closeVisit(v);
+                if (isEntry)
+                    throw new Error(`Could not load ${opts.targetUrl}: ${reason}`);
+                if (/download is starting/i.test(reason))
+                    continue;
+                used++;
+                pages.push(route);
+                found.push({
+                    id: 'layout/page-unreachable', category: 'layout', severity: 'warning',
+                    title: 'Linked page could not be loaded', detail: `${route}: ${(0, secrets_1.redactUrl)(reason)}`,
+                    remediation: 'Fix or remove the link, or check that the page finishes loading.', location: route, routes: [route],
+                });
+                continue;
+            }
+            used++;
+            pages.push(route);
+            log(`Checking ${route}`);
+            const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route));
+            found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
+            if (maxPages > 1) {
+                for (const v of visits)
+                    frontier.add(await (0, crawler_1.extractLinks)(v.page).catch(() => []), crawlOrigin);
+            }
+            for (const v of visits)
+                await closeVisit(v);
+            allVisits.push(...visits);
+        }
+        log('Running origin-wide checks');
+        const site = await runChecks(SITE_CHECKS, makeContext(crawlOrigin, allVisits, opts.targetUrl));
+        found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
+        // Sessions can be refreshed during the scan.
+        for (const context of contexts)
+            secrets.push(...(0, auth_1.authSecrets)(undefined, [await (0, async_1.withTimeout)(context.storageState(), 10_000)]));
+        // Allowlist first, so ignoring one route does not hide the same issue on another.
+        const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
+        return { targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets))), ignoredCount: ignored, durationMs: Date.now() - started };
+    }
+    finally {
+        signal.removeEventListener('abort', stop);
+        await (0, async_1.withTimeout)(browser.close(), 15_000).catch(() => { });
+    }
+}
+async function captureResponse(resp, viewport) {
+    try {
+        const req = resp.request();
+        const rt = req.resourceType();
+        const { map, cookies } = headerMap(await (0, async_1.withTimeout)(resp.headersArray(), BODY_TIMEOUT_MS));
+        const contentType = map['content-type'] ?? '';
+        let reqHeaders = {};
+        try {
+            reqHeaders = await (0, async_1.withTimeout)(req.allHeaders(), BODY_TIMEOUT_MS);
+        }
+        catch {
+            reqHeaders = req.headers();
+        }
+        let body;
+        let requestBody;
+        if ((rt === 'xhr' || rt === 'fetch') && /^(?:POST|PUT|PATCH)$/i.test(req.method())) {
+            try {
+                requestBody = req.postData()?.slice(0, 64 * 1024) ?? undefined;
+            }
+            catch { /* binary or unavailable */ }
+        }
+        const len = Number(map['content-length'] ?? 0);
+        const textual = !contentType || TEXTUAL.test(contentType);
+        if (BODY_TYPES.has(rt) && textual && !/event-stream/i.test(contentType) && len <= MAX_BODY && resp.status() !== 204) {
+            const max = (rt === 'xhr' || rt === 'fetch') && !/json/i.test(contentType) ? MAX_STREAM_BODY : MAX_BODY;
+            try {
+                // Playwright cannot read part of a body, so a response that never ends is abandoned.
+                body = (await (0, async_1.withTimeout)(resp.text(), BODY_TIMEOUT_MS)).slice(0, max);
+            }
+            catch {
+                body = undefined; // redirects, aborted or never-ending bodies
+            }
+        }
+        return {
+            url: resp.url(), method: req.method(), status: resp.status(), resourceType: rt,
+            contentType, headers: map, setCookies: cookies, requestHeaders: reqHeaders, body, requestBody, viewport,
+        };
+    }
+    catch {
+        return null;
+    }
+}

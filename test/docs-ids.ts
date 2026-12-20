@@ -1,0 +1,22 @@
+/** Finding ids the README must document. Kept next to the tests so a new id fails the docs test until it is written up. */
+export const fiori = [
+  'fiori/unsafe-html-control', 'fiori/odata-csrf-or-exposure', 'fiori/odata-batch-error', 'fiori/session-cache-hygiene', 'fiori/not-settled',
+  'fiori/odata-anonymous-data', 'fiori/odata-verbose-error', 'fiori/csrf-weak', 'fiori/debug-mode', 'fiori/outdated-ui5',
+  'fiori/session-cookie-flags', 'fiori/icon-button-no-label', 'fiori/table-no-label', 'fiori/stuck-blocklayer',
+];
+export const ai = [
+  'ai/endpoint-inventory', 'ai/key-in-request', 'ai/key-in-storage', 'ai/key-in-bundle', 'ai/open-proxy', 'ai/prompt-or-tools-exposed',
+  'ai/verbose-provider-error', 'ai/unsafe-html-render', 'ai/not-settled', 'ai/ok',
+];
+export const others = [
+  'a11y/wcag-violation', 'a11y/wcag-summary',
+  'payment/insecure-checkout', 'payment/raw-card-input', 'payment/checkout-csp-or-sri',
+  'hipaa/third-party-tracker', 'hipaa/phi-in-url-or-console', 'hipaa/cacheable-portal-page',
+  'gdpr/pre-consent-tracker',
+];
+
+export const salesforce = [
+  'salesforce/apex-controller-exposure', 'salesforce/self-registration-link', 'salesforce/public-record-surface', 'salesforce/guest-record-payload',
+  'salesforce/verbose-error', 'salesforce/debug-mode', 'salesforce/csp-weak', 'salesforce/session-cache-hygiene', 'salesforce/id-leak-to-third-party',
+  'salesforce/not-settled',
+];

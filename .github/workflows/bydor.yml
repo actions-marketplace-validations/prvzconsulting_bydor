@@ -1,0 +1,37 @@
+# Runs Bydor against the bundled vulnerable fixture on a GitHub-hosted runner. Composite action, no Docker.
+# Safe for a public repository: no self-hosted runner is used.
+# The gate is expected to fail here: the fixture is intentionally vulnerable.
+name: bydor
+
+on:
+  workflow_dispatch:
+    inputs:
+      target-url:
+        description: 'URL to scan'
+        default: 'http://localhost:3000'
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  bydor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Start the vulnerable fixture on the runner (skip when scanning a real preview URL).
+      - name: Start fixture
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          nohup npm run fixture > fixture.log 2>&1 &
+          sleep 4
+      - name: Bydor release gate
+        uses: ./
+        with:
+          target-url: ${{ inputs.target-url || 'http://localhost:3000' }}
+          fail-on: critical
+          # extra-headers: '{"x-vercel-protection-bypass": "${{ secrets.VERCEL_BYPASS }}"}'
+          # basic-auth: '${{ secrets.STAGING_BASIC_AUTH }}'
+          config-path: .bydor.json

@@ -1,0 +1,37 @@
+{
+  "name": "bydor",
+  "version": "1.0.0",
+  "description": "Bydor: outside-in, black-box Security & Production Readiness release gate (GitHub Action).",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsx --test test/*.test.ts",
+    "test:local": "tsx src/cli.ts",
+    "fixture": "tsx test-fixture/server.ts",
+    "capture:ground-truth": "tsx scripts/capture-ground-truth.ts",
+    "verify:fiori": "tsx scripts/verify/fiori.ts",
+    "verify:salesforce": "tsx scripts/verify/salesforce.ts",
+    "verify:core": "tsx scripts/verify/core.ts",
+    "verify:mutations": "tsx scripts/verify/mutations.ts",
+    "verify:coverage": "tsx scripts/verify/coverage.ts",
+    "verify:all": "tsx scripts/verify/all.ts",
+    "verify:ai": "tsx scripts/verify/ai.ts",
+    "verify:fast": "tsx scripts/verify/fast.ts"
+  },
+  "dependencies": {
+    "@actions/core": "^1.11.1",
+    "@actions/github": "^6.0.0",
+    "@axe-core/playwright": "^4.14.1",
+    "acorn": "^8.19.2",
+    "playwright": "1.50.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

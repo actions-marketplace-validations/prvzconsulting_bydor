@@ -1,0 +1,62 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.maskResult = exports.maskFinding = exports.hasSsn = exports.PAN_TOKEN = exports.PHI_TOKEN = void 0;
+exports.luhnValid = luhnValid;
+exports.maskPan = maskPan;
+exports.maskSensitive = maskSensitive;
+const sensitive_1 = require("./sensitive");
+Object.defineProperty(exports, "PHI_TOKEN", { enumerable: true, get: function () { return sensitive_1.PHI_TOKEN; } });
+exports.PAN_TOKEN = '[REDACTED-PAN]';
+// XXX-XX-XXXX, not inside a longer run of digits or dashes.
+const SSN = /(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])/g;
+// 13-19 digits, optionally grouped with single spaces or dashes; confirmed by the Luhn check below.
+const PAN_CANDIDATE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+/** Luhn checksum over a string of digits. */
+function luhnValid(digits) {
+    if (!/^\d+$/.test(digits))
+        return false;
+    let sum = 0;
+    let double = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+        let d = digits.charCodeAt(i) - 48;
+        if (double) {
+            d *= 2;
+            if (d > 9)
+                d -= 9;
+        }
+        sum += d;
+        double = !double;
+    }
+    return sum % 10 === 0;
+}
+/** Masks card numbers (Luhn-valid, 13-19 digits). */
+function maskPan(text) {
+    return text.replace(PAN_CANDIDATE, (m) => {
+        const digits = m.replace(/[ -]/g, '');
+        return digits.length >= 13 && digits.length <= 19 && luhnValid(digits) ? exports.PAN_TOKEN : m;
+    });
+}
+/** True when the text holds an SSN-shaped value. */
+const hasSsn = (text) => new RegExp(SSN.source).test(text);
+exports.hasSsn = hasSsn;
+/** Masks SSNs, ssn=/mrn=/dob=-style values and card numbers. Safe to apply twice. */
+function maskSensitive(text) {
+    return maskPan((0, sensitive_1.redactPhi)(text).replace(SSN, sensitive_1.PHI_TOKEN));
+}
+const maskFinding = (f) => ({
+    ...f,
+    title: maskSensitive(f.title),
+    detail: maskSensitive(f.detail),
+    remediation: maskSensitive(f.remediation),
+    location: f.location === undefined ? undefined : maskSensitive(f.location),
+    routes: f.routes?.map(maskSensitive),
+});
+exports.maskFinding = maskFinding;
+/** A copy of the result with every text field masked. Reporters call this first. */
+const maskResult = (result) => ({
+    ...result,
+    targetUrl: maskSensitive(result.targetUrl),
+    pages: result.pages.map(maskSensitive),
+    findings: result.findings.map(exports.maskFinding),
+});
+exports.maskResult = maskResult;

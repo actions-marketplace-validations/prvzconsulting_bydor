@@ -1,0 +1,4 @@
+{
+  "ignoreRules": ["headers/hsts-missing", "layout/overflow-*"],
+  "ignorePatterns": ["/legacy/", "^https://staging\\.example\\.com/internal"]
+}

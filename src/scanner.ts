@@ -1,0 +1,440 @@
+import { chromium, type BrowserContext, type Page, type Request } from 'playwright';
+import { COMPLIANCE_MODULES, type BydorConfig, type CapturedRequest, type CapturedResponse, type Check, type ComplianceModule, type ComplianceSelection, type Finding, type Framework, type ScanContext, type ScanResult, type Visit } from './types';
+import { applyConfig } from './config';
+import { authSecrets, hasVisiblePasswordField, loadStorageState, performLogin, scrub, type AuthOptions, type StorageState } from './auth';
+import { extractLinks, Frontier, sameSite } from './crawler';
+import { checkSecrets, redactUrl } from './checks/secrets';
+import { checkHeaders } from './checks/headers';
+import { checkCors } from './checks/cors';
+import { checkApiQa, loadSpec } from './checks/api-qa';
+import { checkDomSecurity } from './checks/dom-security';
+import { checkLayout } from './checks/layout';
+import { checkHipaaHygiene } from './checks/hipaa-hygiene';
+import { checkPaymentHygiene } from './checks/payment-hygiene';
+import { checkPrivacyA11y } from './checks/privacy-a11y';
+import { checkWcag } from './checks/wcag';
+import { checkFioriHygiene, prepareUi5 } from './checks/fiori-hygiene';
+import { checkSalesforceHygiene, prepareSalesforce } from './checks/salesforce-hygiene';
+import { checkAiHygiene, prepareAi } from './checks/ai-hygiene';
+import { maskFinding, maskSensitive } from './utils/phi-mask';
+import { withTimeout } from './utils/async';
+import { isSameOrigin } from './utils/origin';
+import { assertPublicUrl, installNetworkGuard } from './utils/network-guard';
+import { scopeHeaders } from './utils/origin-headers';
+import { createProber, CREDENTIAL_HEADER } from './utils/probe';
+
+export interface ScanOptions {
+  targetUrl: string;
+  extraHeaders: Record<string, string>;
+  basicAuth?: { username: string; password: string };
+  config: BydorConfig;
+  /** Pages to scan, following same-origin links from the entry page. Default 1. */
+  maxPages?: number;
+  /** Path or URL of an OpenAPI 3 / Swagger 2 JSON document. */
+  openapi?: string;
+  /** Sign in before scanning. */
+  auth?: AuthOptions;
+  log?: (msg: string) => void;
+  /** Which compliance modules run. Default: all, each deciding from the page whether it applies. */
+  compliance?: ComplianceSelection;
+  /** `fiori` or `salesforce` forces that framework's checks; `auto` (default) runs each only when it is detected. */
+  framework?: Framework;
+  /** Hard limit for the whole scan. Default 5 minutes plus 1 minute per page. */
+  deadlineMs?: number;
+  /** Refuse targets, and block browser requests, that resolve to private, loopback or link-local addresses (SSRF guard for web UIs). */
+  blockPrivateNetworks?: boolean;
+  /** Quick mode for development: desktop viewport only, and a 5s ceiling on every wait for a stalled request or spinner. */
+  fast?: boolean;
+}
+
+const VIEWPORTS = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'mobile', width: 390, height: 844 },
+] as const;
+
+const MAX_BODY = 5 * 1024 * 1024;
+// xhr/fetch text that is not JSON may be a stream of any length.
+const MAX_STREAM_BODY = 512 * 1024;
+const BODY_TIMEOUT_MS = 5_000;
+const TEXTUAL = /json|javascript|ecmascript|text\/|html|xml|multipart\/mixed/i;
+const BODY_TYPES = new Set(['document', 'script', 'xhr', 'fetch']);
+
+type NamedCheck = { name: string; category: Finding['category']; run: Check; module?: ComplianceModule };
+/** Run against every scanned page. */
+const PAGE_CHECKS: NamedCheck[] = [
+  { name: 'secrets', category: 'secrets', run: checkSecrets },
+  { name: 'dom-security', category: 'dom', run: checkDomSecurity },
+  // Before layout, which scrolls the page and switches lazy images to eager.
+  { name: 'payment-hygiene', category: 'pci', run: checkPaymentHygiene, module: 'pci' },
+  { name: 'hipaa-hygiene', category: 'hipaa', run: checkHipaaHygiene, module: 'hipaa' },
+  { name: 'privacy-a11y', category: 'gdpr', run: checkPrivacyA11y, module: 'gdpr' },
+  // Dormant unless the page is SAPUI5 (or --framework fiori).
+  { name: 'fiori-hygiene', category: 'fiori', run: checkFioriHygiene },
+  // Dormant unless the page is Salesforce Experience Cloud / Lightning (or --framework salesforce).
+  { name: 'salesforce-hygiene', category: 'salesforce', run: checkSalesforceHygiene },
+  // Dormant unless the page talks to an LLM or holds a provider key in storage (or --framework ai).
+  { name: 'ai-hygiene', category: 'ai', run: checkAiHygiene },
+  // axe-core runs on the settled page, before layout scrolls it.
+  { name: 'wcag', category: 'a11y', run: checkWcag, module: 'a11y' },
+  { name: 'layout', category: 'layout', run: checkLayout },
+];
+/** Names of the per-page checks in run order. Exposed so tests can pin the ordering (axe before layout). */
+export const pageCheckOrder = (): string[] => PAGE_CHECKS.map((c) => c.name);
+/** Run once for the whole origin. */
+const SITE_CHECKS: NamedCheck[] = [
+  { name: 'headers', category: 'headers', run: checkHeaders },
+  { name: 'cors', category: 'cors', run: checkCors },
+  { name: 'api-qa', category: 'api', run: checkApiQa },
+];
+
+function headerMap(arr: { name: string; value: string }[]): { map: Record<string, string>; cookies: string[] } {
+  const map: Record<string, string> = {};
+  const cookies: string[] = [];
+  for (const { name, value } of arr) {
+    const k = name.toLowerCase();
+    if (k === 'set-cookie') {
+      cookies.push(...value.split('\n').filter(Boolean));
+      map[k] = map[k] ? `${map[k]}\n${value}` : value;
+    } else {
+      map[k] = map[k] ? `${map[k]}, ${value}` : value;
+    }
+  }
+  return { map, cookies };
+}
+
+async function runChecks(checks: NamedCheck[], ctx: ScanContext): Promise<Finding[]> {
+  const all: Finding[] = [];
+  for (const c of checks) {
+    try {
+      all.push(...(await c.run(ctx)));
+    } catch (e) {
+      all.push({
+        id: `${c.category}/check-error`,
+        category: c.category,
+        severity: 'warning',
+        title: `The ${c.name} check could not complete`,
+        detail: `Internal error: ${(e as Error).message}`,
+        remediation: 'Re-run the scan; if it persists, open an issue with the scan log.',
+      });
+    }
+  }
+  return all;
+}
+
+/** Collapses identical results from several pages into one finding that lists its routes. */
+export function mergeFindings(findings: Finding[]): Finding[] {
+  const merged = new Map<string, Finding>();
+  for (const f of findings) {
+    const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, f.title, f.detail]);
+    const prev = merged.get(key);
+    if (!prev) merged.set(key, { ...f, routes: [...(f.routes ?? [])] });
+    else prev.routes = [...new Set([...(prev.routes ?? []), ...(f.routes ?? [])])];
+  }
+  return [...merged.values()];
+}
+
+/** Attributes a site-wide finding to the page(s) that produced the traffic it is about. */
+function routesFor(f: Finding, visits: Visit[], entry: string): string[] {
+  const tokens = new Set((f.location ?? '').split(' '));
+  const cookie = /cookie:(.+)$/.exec(f.location ?? '')?.[1];
+  const matches = (url: string) => tokens.has(redactUrl(url)) || tokens.has(redactUrl(url.split('?')[0]));
+  const routes = visits.filter((v) => cookie
+    ? v.resources.some((r) => r.setCookies.some((c) => c.startsWith(`${cookie}=`)))
+    : (f.category === 'cors' || f.category === 'api') && v.requests.some((r) => matches(r.url))).map((v) => v.route);
+  return routes.length ? [...new Set(routes)] : [entry];
+}
+
+async function loadVisit(openPage: () => Promise<Page>, vp: (typeof VIEWPORTS)[number], url: string, targetUrl: string, isEntry: boolean, idleMs = 8_000) {
+  const page = await openPage();
+  page.setDefaultTimeout(30_000);
+  const visit: Visit = {
+    route: redactUrl(url), url, isEntry, name: vp.name, width: vp.width, height: vp.height, page,
+    mainStatus: 0, mainHeaders: {}, mainSetCookies: [],
+    resources: [], requests: [], consoleMessages: [], cookies: [], consoleErrors: [], pageErrors: [],
+  };
+  const tasks: Promise<void>[] = [];
+  const requests = new Map<Request, CapturedRequest>();
+  page.on('request', (req) => {
+    const entry: CapturedRequest = {
+      url: req.url(), method: req.method(), resourceType: req.resourceType(), responded: false,
+      isTarget: req.isNavigationRequest() && req.url() === targetUrl.split('#')[0],
+    };
+    requests.set(req, entry);
+    visit.requests.push(entry);
+  });
+  page.on('requestfailed', (req) => {
+    const entry = requests.get(req);
+    if (entry) entry.failure = req.failure()?.errorText ?? 'request failed';
+  });
+  page.on('console', (m) => {
+    if (visit.consoleMessages.length < 500) visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000) });
+    if (m.type() === 'error' && !/^Failed to load resource/i.test(m.text())) {
+      visit.consoleErrors.push(m.text().slice(0, 300));
+    }
+  });
+  page.on('websocket', (ws) => { (visit.webSockets ??= []).length < 20 && visit.webSockets.push(ws.url()); });
+  page.on('pageerror', (e) => visit.pageErrors.push(String(e.message ?? e).slice(0, 300)));
+  page.on('response', (resp) => {
+    const entry = requests.get(resp.request());
+    if (entry) entry.responded = true;
+    tasks.push(captureResponse(resp, vp.name).then((c) => { if (c) visit.resources.push(c); }));
+  });
+
+  let main;
+  try {
+    main = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+  } catch (e) {
+    await withTimeout(page.close(), 5_000).catch(() => {});
+    throw new Error((e as Error).message.split('\n')[0]);
+  }
+  // A page held open by a stalled asset may never fire `load`, and one that streams or long-polls (a Salesforce
+  // /webruntime/log/metrics beacon, say) never goes network-idle. This wait covers both (idle implies load) with a
+  // limit, and the page is then scanned as it is.
+  await page.waitForLoadState('networkidle', { timeout: idleMs }).catch(() => {});
+  visit.url = page.url();
+  if (main) {
+    const h = headerMap(await withTimeout(main.headersArray(), 5_000).catch(() => []));
+    visit.mainStatus = main.status();
+    visit.mainHeaders = h.map;
+    visit.mainSetCookies = h.cookies;
+  }
+  // A page that keeps polling adds tasks forever, so settling is bounded as a whole.
+  const settle = async () => {
+    for (let seen = -1; seen !== tasks.length;) {
+      seen = tasks.length;
+      await Promise.allSettled(tasks);
+    }
+  };
+  await withTimeout(settle(), BODY_TIMEOUT_MS * 2).catch(() => {});
+  visit.cookies = (await withTimeout(page.context().cookies(), 5_000).catch(() => [])).filter((c) => !c.httpOnly).map(({ name, value }) => ({ name, value }));
+  return visit;
+}
+
+async function closeVisit(visit: Visit): Promise<void> {
+  // Closing aborts in-flight requests; that must not be recorded as a network failure.
+  visit.page.removeAllListeners('requestfailed');
+  await withTimeout(visit.page.close(), 5_000).catch(() => {});
+}
+
+function collectResources(visits: Visit[]): CapturedResponse[] {
+  const seen = new Map<string, CapturedResponse>();
+  for (const v of visits) for (const r of v.resources) {
+    const k = `${r.method} ${r.url}`;
+    if (!seen.has(k)) seen.set(k, r);
+  }
+  return [...seen.values()];
+}
+
+function scrubFinding(f: Finding, secrets: string[]): Finding {
+  const s = (t: string) => scrub(t, secrets);
+  // Credentials first, then patient identifiers and card numbers, whichever check produced the text.
+  return maskFinding({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s) });
+}
+
+export async function runScan(opts: ScanOptions): Promise<ScanResult> {
+  // Filled as credentials become known; applied to everything that leaves this function.
+  const secrets = authSecrets(opts.auth?.login?.password ?? opts.basicAuth?.password, []);
+  secrets.push(...Object.values(opts.extraHeaders).filter((v) => v.length >= 8));
+  const deadline = opts.deadlineMs ?? (5 + (opts.maxPages ?? 1)) * 60_000;
+  const abort = new AbortController();
+  try {
+    return await withTimeout(scan(opts, secrets, abort.signal), deadline,
+      `Scan exceeded its ${Math.round(deadline / 1000)}s deadline; the target may be hanging.`);
+  } catch (e) {
+    throw new Error(scrub((e as Error).message, secrets));
+  } finally {
+    abort.abort(); // closes the browser and cancels probes if the scan is still running
+  }
+}
+
+async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): Promise<ScanResult> {
+  const started = Date.now();
+  const log = (msg: string) => opts.log?.(maskSensitive(scrub(msg, secrets)));
+  const selection = opts.compliance ?? { auto: true, modules: COMPLIANCE_MODULES };
+  const framework = opts.framework ?? 'auto';
+  const pageChecks = PAGE_CHECKS.filter((c) => !c.module || selection.modules.includes(c.module));
+  let state: StorageState | undefined = opts.auth?.storageStatePath ? loadStorageState(opts.auth.storageStatePath) : undefined;
+  secrets.push(...authSecrets(undefined, [state]));
+  const maxPages = opts.maxPages ?? 1;
+  // Fast mode: nothing waits longer than this for a request or spinner that is not finishing.
+  const stallMs = opts.fast ? 5_000 : undefined;
+  const idleMs = opts.fast ? 5_000 : 8_000;
+  if (opts.blockPrivateNetworks) await assertPublicUrl(opts.targetUrl);
+  const origin = new URL(opts.targetUrl).origin;
+  const authHeader: Record<string, string> = opts.basicAuth
+    ? { authorization:'Basic ' + Buffer.from(`${opts.basicAuth.username}:${opts.basicAuth.password}`).toString('base64') }
+    : ({} as Record<string, string>);
+  // Extra headers / credentials are only ever sent to the target origin, never to third parties.
+  const sameOriginHeaders: Record<string, string> = { ...opts.extraHeaders };
+  const prober = createProber({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal });
+
+  // Loaded before the browser starts, so a bad document fails fast.
+  const openapi = opts.openapi ? await loadSpec(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin)) : undefined;
+  const hasCredentials = !!opts.basicAuth || Object.keys(sameOriginHeaders).some((k) => CREDENTIAL_HEADER.test(k));
+
+  const makeContext = (site: ScanContext['origin'], visits: Visit[], targetUrl: string): ScanContext => ({
+    targetUrl,
+    origin: site,
+    visits,
+    resources: () => collectResources(visits),
+    openapi,
+    authenticated: !!opts.auth,
+    compliance: selection,
+    framework,
+    hasCredentials: hasCredentials && site === origin,
+    probe: prober(site),
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  const stop = () => void browser.close().catch(() => {});
+  signal.addEventListener('abort', stop);
+  try {
+    signal.throwIfAborted();
+    const openPage = (context: BrowserContext) => async () => {
+      const page = await context.newPage();
+      await scopeHeaders(page, origin, sameOriginHeaders);
+      return page;
+    };
+    const contexts: BrowserContext[] = [];
+    for (const vp of opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS) {
+      const context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        httpCredentials: opts.basicAuth ? { ...opts.basicAuth, origin, send: 'always' } : undefined,
+        serviceWorkers: 'block',
+        acceptDownloads: false,
+        storageState: state,
+      }).catch(() => { throw new Error('The auth state could not be loaded into the browser (check the cookie entries).'); });
+      // tsx/esbuild may inject a __name helper into page.evaluate callbacks; define it in the page.
+      await context.addInitScript('window.__name = window.__name || ((f) => f);');
+      if (opts.blockPrivateNetworks) await installNetworkGuard(context);
+      contexts.push(context);
+      // Sign in once, then hand the session to the other viewport.
+      if (opts.auth?.login && contexts.length === 1) {
+        log('Signing in');
+        await performLogin(context, opts.auth.login, openPage(context));
+        state = await context.storageState();
+        secrets.push(...authSecrets(undefined, [state]));
+      }
+    }
+
+    const frontier = new Frontier(opts.targetUrl);
+    const pages: string[] = [];
+    const found: Finding[] = [];
+    const allVisits: Visit[] = [];
+    let crawlOrigin = origin;
+    // Pages scanned, plus loads wasted on redirects to an already scanned route.
+    let used = 0;
+
+    for (let url = frontier.next(); url && used < maxPages; url = frontier.next()) {
+      const isEntry = pages.length === 0;
+      const route = redactUrl(url);
+      const visits: Visit[] = [];
+      try {
+        log(`Loading ${route} (page ${pages.length + 1}, max ${maxPages})`);
+        const desktop = await loadVisit(openPage(contexts[0]), VIEWPORTS[0], url, opts.targetUrl, isEntry, idleMs);
+        visits.push(desktop);
+        const final = desktop.page.url();
+        if (isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await hasVisiblePasswordField(desktop.page))) {
+          throw new Error('Authentication was not accepted: the target redirected to a login form (expired auth state?).');
+        }
+        if (isEntry) {
+          // Follow http->https or www redirects, but never wander off to another site (e.g. SSO).
+          if (sameSite(final, opts.targetUrl)) crawlOrigin = new URL(final).origin;
+          if (crawlOrigin !== origin && (opts.basicAuth || Object.keys(sameOriginHeaders).length)) {
+            log(`Warning: the target redirected to ${crawlOrigin}. Extra headers and Basic auth are only sent to ${origin}; use the final URL as the target to send them there.`);
+          }
+          frontier.claim(url, final);
+        } else {
+          const offSite = !isSameOrigin(final, crawlOrigin);
+          const duplicate = !offSite && !frontier.claim(url, final);
+          if (duplicate) used++;
+          if (offSite || duplicate || !/html/i.test(desktop.mainHeaders['content-type'] ?? '')) {
+          log(`Skipping ${route}: redirected off-site, already scanned, or not an HTML page`);
+          await closeVisit(desktop);
+          continue;
+          }
+        }
+        if (contexts[1]) visits.push(await loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs));
+        // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
+        for (const v of visits) { await prepareUi5(v, framework, stallMs); await prepareSalesforce(v, framework, stallMs); await prepareAi(v, framework, stallMs); }
+      } catch (e) {
+        const reason = (e as Error).message;
+        for (const v of visits) await closeVisit(v);
+        if (isEntry) throw new Error(`Could not load ${opts.targetUrl}: ${reason}`);
+        if (/download is starting/i.test(reason)) continue;
+        used++;
+        pages.push(route);
+        found.push({
+          id: 'layout/page-unreachable', category: 'layout', severity: 'warning',
+          title: 'Linked page could not be loaded', detail: `${route}: ${redactUrl(reason)}`,
+          remediation: 'Fix or remove the link, or check that the page finishes loading.', location: route, routes: [route],
+        });
+        continue;
+      }
+
+      used++;
+      pages.push(route);
+      log(`Checking ${route}`);
+      const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route));
+      found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
+      if (maxPages > 1) {
+        for (const v of visits) frontier.add(await extractLinks(v.page).catch(() => []), crawlOrigin);
+      }
+      for (const v of visits) await closeVisit(v);
+      allVisits.push(...visits);
+    }
+
+    log('Running origin-wide checks');
+    const site = await runChecks(SITE_CHECKS, makeContext(crawlOrigin, allVisits, opts.targetUrl));
+    found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
+
+    // Sessions can be refreshed during the scan.
+    for (const context of contexts) secrets.push(...authSecrets(undefined, [await withTimeout(context.storageState(), 10_000)]));
+
+    // Allowlist first, so ignoring one route does not hide the same issue on another.
+    const { kept, ignored } = applyConfig(found, opts.config);
+    return { targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets))), ignoredCount: ignored, durationMs: Date.now() - started };
+  } finally {
+    signal.removeEventListener('abort', stop);
+    await withTimeout(browser.close(), 15_000).catch(() => {});
+  }
+}
+
+async function captureResponse(resp: import('playwright').Response, viewport: string): Promise<CapturedResponse | null> {
+  try {
+    const req = resp.request();
+    const rt = req.resourceType();
+    const { map, cookies } = headerMap(await withTimeout(resp.headersArray(), BODY_TIMEOUT_MS));
+    const contentType = map['content-type'] ?? '';
+    let reqHeaders: Record<string, string> = {};
+    try {
+      reqHeaders = await withTimeout(req.allHeaders(), BODY_TIMEOUT_MS);
+    } catch {
+      reqHeaders = req.headers();
+    }
+    let body: string | undefined;
+    let requestBody: string | undefined;
+    if ((rt === 'xhr' || rt === 'fetch') && /^(?:POST|PUT|PATCH)$/i.test(req.method())) {
+      try { requestBody = req.postData()?.slice(0, 64 * 1024) ?? undefined; } catch { /* binary or unavailable */ }
+    }
+    const len = Number(map['content-length'] ?? 0);
+    const textual = !contentType || TEXTUAL.test(contentType);
+    if (BODY_TYPES.has(rt) && textual && !/event-stream/i.test(contentType) && len <= MAX_BODY && resp.status() !== 204) {
+      const max = (rt === 'xhr' || rt === 'fetch') && !/json/i.test(contentType) ? MAX_STREAM_BODY : MAX_BODY;
+      try {
+        // Playwright cannot read part of a body, so a response that never ends is abandoned.
+        body = (await withTimeout(resp.text(), BODY_TIMEOUT_MS)).slice(0, max);
+      } catch {
+        body = undefined; // redirects, aborted or never-ending bodies
+      }
+    }
+    return {
+      url: resp.url(), method: req.method(), status: resp.status(), resourceType: rt,
+      contentType, headers: map, setCookies: cookies, requestHeaders: reqHeaders, body, requestBody, viewport,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type { Page };

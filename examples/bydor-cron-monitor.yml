@@ -1,0 +1,60 @@
+# Daily production monitor. Copy to .github/workflows/ in your own repository.
+#
+# Secrets (Settings -> Secrets and variables -> Actions). All are optional:
+#   SLACK_WEBHOOK, TEAMS_WEBHOOK     where alerts go
+#   BYDOR_AUTH_STATE                 contents of a Playwright storageState JSON file, OR
+#   BYDOR_LOGIN_URL, BYDOR_USERNAME, BYDOR_PASSWORD   form login (use one method, not both)
+# Use a dedicated low-privilege test account.
+# In a public repository, job logs, summaries and artifacts are visible to others.
+name: bydor-monitor
+
+on:
+  schedule:
+    - cron: '0 13 * * *' # 13:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore auth state
+        id: auth
+        shell: bash
+        env:
+          STATE: ${{ secrets.BYDOR_AUTH_STATE }}
+        run: |
+          if [ -n "$STATE" ]; then
+            printf '%s' "$STATE" > "$RUNNER_TEMP/auth-state.json"
+            echo "path=$RUNNER_TEMP/auth-state.json" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bydor scan
+        uses: prvzconsulting/bydor@v1
+        with:
+          target-url: https://www.example.com # your production URL
+          max-pages: '10'
+          pdf-report: bydor-certificate.pdf
+          auth-state: ${{ steps.auth.outputs.path }}
+          login-url: ${{ secrets.BYDOR_LOGIN_URL }}
+          login-username: ${{ secrets.BYDOR_USERNAME }}
+          login-password: ${{ secrets.BYDOR_PASSWORD }}
+          slack-webhook: ${{ secrets.SLACK_WEBHOOK }}
+          teams-webhook: ${{ secrets.TEAMS_WEBHOOK }}
+          notify-on: fail # quiet while healthy
+
+      - name: Upload certificate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bydor-certificate
+          path: bydor-certificate.pdf
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,100 @@
+import type { CapturedResponse, Check, Finding } from '../types';
+import { redactUrl } from './secrets';
+import { mapPool, PROBE_CONCURRENCY } from '../utils/async';
+import { isFirstParty, isSameOrigin } from '../utils/origin';
+import { piiFields, sensitiveFields } from '../utils/sensitive';
+
+const EVIL_ORIGIN = 'https://bydor-probe.invalid';
+// Salesforce Aura (/aura, /s/sfsites/aura) and Lightning Web Runtime (/webruntime/) endpoints count as APIs too.
+const API_RE = /\/api\/|\/graphql|\/(?:sfsites\/)?aura\/?$|\/webruntime\//i;
+const hasAuth = (r: CapturedResponse) => !!(r.requestHeaders['authorization'] || r.requestHeaders['cookie'] || r.requestHeaders['x-api-key']);
+
+export const checkCors: Check = async (ctx) => {
+  const isApi = (url: string, type: string) => ['xhr', 'fetch'].includes(type) && API_RE.test(new URL(url).pathname);
+  const apis = ctx.resources().filter((r) => isApi(r.url, r.resourceType));
+
+  // Requests that were attempted but never answered (DNS, network, CORS block, timeout).
+  const answered = new Set(ctx.visits.flatMap((v) => v.requests).filter((r) => r.responded).map((r) => `${r.method} ${r.url}`));
+  const unanswered = new Map<string, string>();
+  for (const v of ctx.visits) for (const r of v.requests) {
+    if (!isApi(r.url, r.resourceType) || r.responded || answered.has(`${r.method} ${r.url}`)) continue;
+    const url = redactUrl(r.url);
+    unanswered.set(`${r.method} ${url}`, `${r.method} ${url} (${r.failure ?? 'no response during scan'})`);
+  }
+
+  const out: Finding[] = [];
+  if (unanswered.size) {
+    const list = [...unanswered.values()];
+    out.push({
+      id: 'cors/unreachable', category: 'cors', severity: 'info',
+      title: `${list.length} /api or GraphQL request(s) got no response, so CORS could not be verified`,
+      detail: list.slice(0, 5).join('; ') + (list.length > 5 ? ` (+${list.length - 5} more)` : ''),
+      remediation: 'Confirm these hosts are correct and reachable from the scan machine, then re-run.',
+      location: [...unanswered.keys()].join(' '),
+    });
+  }
+  if (apis.length === 0) {
+    if (out.length === 0) {
+      out.push({
+        id: 'cors/none', category: 'cors', severity: 'pass', title: 'No /api or GraphQL requests discovered',
+        detail: 'Nothing to inspect for CORS/data exposure during page load.', remediation: '—',
+      });
+    }
+    return out;
+  }
+  const endpoints = [...new Map(apis.map((r) => [r.url.split('?')[0], r])).values()].slice(0, 10);
+
+  const probed = await mapPool(endpoints, PROBE_CONCURRENCY, (r) => {
+    const endpoint = r.url.split('?')[0];
+    return isSameOrigin(endpoint, ctx.origin) ? ctx.probe(endpoint, { origin: EVIL_ORIGIN }) : Promise.resolve(null);
+  });
+  for (const [i, r] of endpoints.entries()) {
+    const endpoint = r.url.split('?')[0];
+    const bad = (id: string, title: string, detail: string) =>
+      !out.some((f) => f.id === `cors/${id}` && f.location === endpoint) &&
+      out.push({
+        id: `cors/${id}`, category: 'cors', severity: 'critical', title, detail: `${detail} (${redactUrl(endpoint)})`,
+        remediation: 'Replace wildcard/reflected origins with an explicit allowlist of trusted origins; never combine credentials with `*` or a reflected Origin.',
+        location: endpoint,
+      });
+
+    const check = (acao: string | undefined, acac: string | undefined, how: string, reflected: boolean) => {
+      if (!acao) return;
+      if (acao === '*' && acac === 'true') bad('wildcard-credentials', 'CORS allows any origin together with credentials', `${how}: Access-Control-Allow-Origin: * + Allow-Credentials: true`);
+      else if (acac === 'true' && (reflected || acao === 'null')) bad('reflected-origin-credentials', 'CORS reflects arbitrary Origin with credentials', `${how}: Access-Control-Allow-Origin: ${acao} + Allow-Credentials: true`);
+    };
+    check(r.headers['access-control-allow-origin'], r.headers['access-control-allow-credentials'], 'observed response', false);
+
+    const p = probed[i];
+    if (p) check(p.headers['access-control-allow-origin'], p.headers['access-control-allow-credentials'], `probe with Origin ${EVIL_ORIGIN}`, p.headers['access-control-allow-origin'] === EVIL_ORIGIN);
+  }
+
+  // Unauthenticated responses that contain sensitive-looking fields.
+  for (const r of endpoints) {
+    if (hasAuth(r) || r.status < 200 || r.status >= 300 || !r.body || !/json/i.test(r.contentType)) continue;
+    let json: unknown;
+    try { json = JSON.parse(r.body); } catch { continue; }
+    // Secrets on the site's own hosts are reported once, by the API QA check (api/sensitive-field-leak).
+    const path = new URL(r.url).pathname;
+    const secret = isFirstParty(r.url, ctx.targetUrl) ? [] : sensitiveFields(json, { anonymous: true, path });
+    const pii = piiFields(json);
+    if (secret.length || pii.length) {
+      out.push({
+        id: secret.length ? 'cors/unauth-secrets' : 'cors/unauth-pii',
+        category: 'cors', severity: secret.length ? 'critical' : 'warning',
+        title: 'Sensitive-looking JSON returned without authentication',
+        detail: `${redactUrl(r.url.split('?')[0])} answered a request with no Authorization/cookie and exposed fields: ${[...new Set([...secret, ...pii])].join(', ')}.`,
+        remediation: 'Require authentication/authorization on this endpoint and return only the fields the caller needs.',
+        location: r.url,
+      });
+    }
+  }
+
+  if (out.every((f) => f.severity === 'info')) {
+    out.push({
+      id: 'cors/ok', category: 'cors', severity: 'pass', title: `CORS and data exposure OK on ${endpoints.length} API endpoint(s)`,
+      detail: endpoints.map((e) => new URL(e.url).pathname).join(', '), remediation: '—',
+    });
+  }
+  return out;
+};

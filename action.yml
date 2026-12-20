@@ -1,0 +1,152 @@
+name: 'Bydor Release Gate'
+description: 'Outside-in, black-box security and production-readiness gate for a live staging/preview URL. Requests go to your target URL, plus any login or webhook URL you configure; the browser also loads the third-party assets your page embeds. No telemetry.'
+author: 'Bydor'
+branding:
+  icon: shield
+  color: blue
+inputs:
+  target-url:
+    description: 'Live staging or preview URL to scan.'
+    required: true
+  fail-on:
+    description: "Severity threshold that fails the job: 'critical' | 'warning' | 'none'."
+    required: false
+    default: 'critical'
+  extra-headers:
+    description: 'JSON object of extra HTTP headers sent to the target origin only, e.g. {"x-vercel-protection-bypass":"..."}.'
+    required: false
+    default: ''
+  basic-auth:
+    description: 'HTTP Basic Auth credentials as "username:password" for protected staging URLs.'
+    required: false
+    default: ''
+  config-path:
+    description: 'Path to optional allowlist config (ignoreRules / ignorePatterns), relative to the workspace.'
+    required: false
+    default: '.bydor.json'
+  html-report-path:
+    description: 'Where to write the self-contained HTML report (relative to the workspace). Upload it with actions/upload-artifact if desired.'
+    required: false
+    default: 'bydor-report.html'
+  max-pages:
+    description: 'Pages to scan by following same-origin links from target-url (1-200).'
+    required: false
+    default: '1'
+  pdf-report:
+    description: 'Path for a PDF QA sign-off certificate (relative to the workspace). Empty disables it.'
+    required: false
+    default: ''
+  openapi:
+    description: 'Path (relative to the workspace) or URL of an OpenAPI 3 / Swagger 2 JSON document for API QA checks.'
+    required: false
+    default: ''
+  compliance:
+    description: "Compliance hygiene modules: 'auto' (default; each decides from the page), 'none', or a comma list of pci, hipaa, gdpr, a11y. A named list forces those checks on every page and skips the rest. Technical checks, not certification."
+    required: false
+    default: 'auto'
+  framework:
+    description: "'auto' (default): SAP Fiori / SAPUI5 and Salesforce Experience Cloud checks run only when the framework is detected on the page. 'fiori', 'salesforce' or 'ai' forces that one (the AI / LLM integration checks also run automatically when AI traffic is seen)."
+    required: false
+    default: 'auto'
+  auth-state:
+    description: 'Path to a Playwright storageState JSON file, to scan behind a login.'
+    required: false
+    default: ''
+  login-url:
+    description: 'Form login page. Needs login-username and login-password.'
+    required: false
+    default: ''
+  login-username:
+    description: 'Form login username or email.'
+    required: false
+    default: ''
+  login-password:
+    description: 'Form login password. Pass it from a secret.'
+    required: false
+    default: ''
+  slack-webhook:
+    description: 'Slack incoming webhook URL (secret).'
+    required: false
+    default: ''
+  teams-webhook:
+    description: 'Microsoft Teams workflow or incoming webhook URL (secret).'
+    required: false
+    default: ''
+  webhook-url:
+    description: 'Generic JSON webhook URL (secret).'
+    required: false
+    default: ''
+  notify-on:
+    description: 'When to send webhook alerts: fail (default) or all.'
+    required: false
+    default: ''
+  slack-on:
+    description: 'Alias for notify-on.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Token used only to post/update the PR comment on api.github.com. Skipped if no PR context.'
+    required: false
+    default: ${{ github.token }}
+outputs:
+  verdict:
+    description: "'pass' or 'fail'"
+    value: ${{ steps.scan.outputs.verdict }}
+  critical-count:
+    description: 'Number of critical findings (after allowlist).'
+    value: ${{ steps.scan.outputs.critical-count }}
+  warning-count:
+    description: 'Number of warning findings (after allowlist).'
+    value: ${{ steps.scan.outputs.warning-count }}
+  html-report-path:
+    description: 'Absolute path of the generated HTML report.'
+    value: ${{ steps.scan.outputs.html-report-path }}
+  pdf-report:
+    description: 'Absolute path of the generated PDF certificate, if requested.'
+    value: ${{ steps.scan.outputs.pdf-report }}
+runs:
+  using: 'composite'
+  steps:
+    - name: Install Bydor dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        if [ ! -d "${{ github.action_path }}/node_modules" ]; then
+          npm ci --omit=dev --no-audit --no-fund
+        fi
+    - name: Install Chromium (Linux, with OS deps)
+      if: runner.os == 'Linux'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx playwright install chromium --with-deps
+    - name: Install Chromium
+      if: runner.os != 'Linux'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx playwright install chromium
+    - name: Run Bydor scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_TARGET-URL: ${{ inputs.target-url }}
+        INPUT_FAIL-ON: ${{ inputs.fail-on }}
+        INPUT_EXTRA-HEADERS: ${{ inputs.extra-headers }}
+        INPUT_BASIC-AUTH: ${{ inputs.basic-auth }}
+        INPUT_CONFIG-PATH: ${{ inputs.config-path }}
+        INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
+        INPUT_MAX-PAGES: ${{ inputs.max-pages }}
+        INPUT_PDF-REPORT: ${{ inputs.pdf-report }}
+        INPUT_OPENAPI: ${{ inputs.openapi }}
+        INPUT_COMPLIANCE: ${{ inputs.compliance }}
+        INPUT_FRAMEWORK: ${{ inputs.framework }}
+        INPUT_AUTH-STATE: ${{ inputs.auth-state }}
+        INPUT_LOGIN-URL: ${{ inputs.login-url }}
+        INPUT_LOGIN-USERNAME: ${{ inputs.login-username }}
+        INPUT_LOGIN-PASSWORD: ${{ inputs.login-password }}
+        INPUT_SLACK-WEBHOOK: ${{ inputs.slack-webhook }}
+        INPUT_TEAMS-WEBHOOK: ${{ inputs.teams-webhook }}
+        INPUT_WEBHOOK-URL: ${{ inputs.webhook-url }}
+        INPUT_NOTIFY-ON: ${{ inputs.notify-on }}
+        INPUT_SLACK-ON: ${{ inputs.slack-on }}
+        INPUT_GITHUB-TOKEN: ${{ inputs.github-token }}
+      run: node "${{ github.action_path }}/dist/index.js"

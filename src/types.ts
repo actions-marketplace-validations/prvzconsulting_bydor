@@ -1,0 +1,197 @@
+import type { Page } from 'playwright';
+
+export type Severity = 'critical' | 'warning' | 'info' | 'pass';
+export type FailOn = 'critical' | 'warning' | 'none';
+/** Every finding category. Adding one here is all the reporters need. */
+export const CATEGORIES = {
+  secrets: { group: 'Security', label: 'Secrets', summary: 'Secrets' },
+  headers: { group: 'Security', label: 'Headers & exposure', summary: 'Headers/Exposure' },
+  cors: { group: 'Security', label: 'CORS & API data', summary: 'CORS/API' },
+  dom: { group: 'Security', label: 'DOM & XSS', summary: 'DOM/XSS' },
+  api: { group: 'Security', label: 'API QA', summary: 'API QA' },
+  layout: { group: 'QA', label: 'Layout & runtime', summary: 'Layout/Runtime' },
+  pci: { group: 'Compliance', label: 'PCI-DSS checkout hygiene', summary: 'PCI-DSS' },
+  hipaa: { group: 'Compliance', label: 'HIPAA portal hygiene', summary: 'HIPAA' },
+  gdpr: { group: 'Compliance', label: 'GDPR pre-consent hygiene', summary: 'GDPR' },
+  a11y: { group: 'Compliance', label: 'WCAG 2.1/2.2 accessibility', summary: 'WCAG' },
+  fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
+  salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },
+  ai: { group: 'Framework', label: 'AI / LLM integration hygiene', summary: 'AI/LLM' },
+} as const;
+export type Category = keyof typeof CATEGORIES;
+
+/** Compliance modules that can be switched on or off with --compliance. */
+export const COMPLIANCE_MODULES = ['pci', 'hipaa', 'gdpr', 'a11y'] as const;
+export type ComplianceModule = (typeof COMPLIANCE_MODULES)[number];
+export interface ComplianceSelection {
+  /** true: every module runs and decides from the page whether it applies. false: only `modules` run, forced active. */
+  auto: boolean;
+  modules: readonly ComplianceModule[];
+}
+export type Framework = 'auto' | 'fiori' | 'salesforce' | 'ai';
+
+/** What the scanner learned about LLM / AI traffic on a page. */
+export interface AiState {
+  detected: boolean;
+  /** Independent signals: a known endpoint, a provider host, an SSE or WebSocket stream, a key in storage. */
+  signals: string[];
+  /** No AI request was still unanswered when the wait ended. */
+  settled: boolean;
+  waitedMs: number;
+  /** Storage entries that hold a provider-shaped key or token: where and what kind, never the value. */
+  storage?: { store: 'localStorage' | 'sessionStorage'; name: string; kind: string }[];
+  /** First-party containers that show AI output and already contain script, handlers or javascript: links. */
+  unsafeContainers?: number;
+}
+
+/** What the scanner learned about SAPUI5 on a page. Absent when the framework check never looked. */
+export interface Ui5State {
+  detected: boolean;
+  version?: string;
+  /** The busy indicators cleared (or UI5 was not busy) within the time limit. */
+  settled: boolean;
+  waitedMs: number;
+  /** Which independent signals identified UI5, such as `sap.ui.getCore()` or `data-sap-ui-*`. */
+  signals?: string[];
+  /** `sap.ushell.Container` is present: this is a Fiori Launchpad shell. */
+  shell?: boolean;
+  /** OData requests still unanswered when the wait ended. */
+  pendingOData?: number;
+  /** Absolute URL of the sap-ui-core.js bootstrap script, if the page has one. */
+  coreSrc?: string;
+  /** Why UI5 is running in debug mode, in words (empty or absent: not in debug mode). */
+  debug?: string[];
+  /** Component preload is switched off (`sap-ui-xx-componentPreload=off`). */
+  preloadOff?: boolean;
+}
+
+/** What the scanner learned about Salesforce Experience Cloud / Lightning on a page. */
+export interface SalesforceState {
+  detected: boolean;
+  /** aura: Aura-based site; lwr: Lightning Web Runtime site; lightning: Lightning Experience app. */
+  surface?: 'aura' | 'lwr' | 'lightning';
+  /** Site path prefix such as `/support` (no trailing slash), or empty. */
+  prefix: string;
+  /** Spinners cleared (or none were showing) within the time limit. */
+  settled: boolean;
+  waitedMs: number;
+}
+
+export interface Finding {
+  id: string;
+  category: Category;
+  severity: Severity;
+  title: string;
+  detail: string;
+  remediation: string;
+  /** URL / viewport the finding relates to; used by ignorePatterns. */
+  location?: string;
+  /** Page URL(s) the finding occurred on. */
+  routes?: string[];
+}
+
+export interface BydorConfig {
+  ignoreRules: string[];
+  ignorePatterns: string[];
+}
+
+export interface CapturedResponse {
+  url: string;
+  method: string;
+  status: number;
+  resourceType: string;
+  contentType: string;
+  /** lower-cased header name -> value */
+  headers: Record<string, string>;
+  setCookies: string[];
+  requestHeaders: Record<string, string>;
+  body?: string;
+  /** The request's own body (truncated), kept only for POST/PUT/PATCH to JSON-ish endpoints. */
+  requestBody?: string;
+  viewport: string;
+}
+
+export interface CapturedRequest {
+  url: string;
+  method: string;
+  resourceType: string;
+  /** true for the top-level navigation to the URL the operator asked us to scan. */
+  isTarget: boolean;
+  responded: boolean;
+  failure?: string;
+}
+
+export interface Visit {
+  /** Page URL this visit loaded (redacted). */
+  route: string;
+  /** Where the navigation ended up. Not redacted: never put it in a finding as is. */
+  url: string;
+  /** False for pages reached by crawling. */
+  isEntry: boolean;
+  name: 'desktop' | 'mobile';
+  width: number;
+  height: number;
+  page: Page;
+  mainStatus: number;
+  mainHeaders: Record<string, string>;
+  mainSetCookies: string[];
+  resources: CapturedResponse[];
+  requests: CapturedRequest[];
+  consoleMessages: { type: string; text: string }[];
+  /** Script-readable (non-HttpOnly) cookies present after load; used to spot cookie dumps. */
+  cookies: { name: string; value: string }[];
+  consoleErrors: string[];
+  pageErrors: string[];
+  /** Set by the scanner after load, before any check runs. */
+  ui5?: Ui5State;
+  salesforce?: SalesforceState;
+  ai?: AiState;
+  /** WebSocket URLs the page opened. */
+  webSockets?: string[];
+}
+
+export interface ProbeResult {
+  url: string;
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface ProbeOptions {
+  /** Drop credential headers. Basic auth is kept (it often guards a whole staging site) unless dropBasic. */
+  anonymous?: boolean;
+  dropBasic?: boolean;
+  /** Sends this query as a GraphQL POST. The only non-GET request a probe can make. */
+  graphqlQuery?: string;
+}
+
+export interface ScanContext {
+  targetUrl: string;
+  origin: string;
+  visits: Visit[];
+  /** All captured responses across viewports, de-duplicated by method+url. */
+  resources(): CapturedResponse[];
+  /** Same-origin only GET probe (sends extra headers/auth). Returns null on network error. */
+  probe(pathOrUrl: string, headers?: Record<string, string>, options?: ProbeOptions): Promise<ProbeResult | null>;
+  /** True when extra headers or basic auth carry credentials worth probing with. */
+  hasCredentials: boolean;
+  /** The browser was signed in with --auth-state or form login. */
+  authenticated: boolean;
+  /** --compliance selection. Absent means auto. */
+  compliance?: ComplianceSelection;
+  /** --framework selection. Absent means auto. */
+  framework?: Framework;
+  /** Parsed --openapi document, if one was supplied. */
+  openapi?: import('./checks/api-qa').ApiSpec;
+}
+
+export type Check = (ctx: ScanContext) => Promise<Finding[]>;
+
+export interface ScanResult {
+  targetUrl: string;
+  /** Page URLs that were scanned, entry first. */
+  pages: string[];
+  findings: Finding[];
+  ignoredCount: number;
+  durationMs: number;
+}

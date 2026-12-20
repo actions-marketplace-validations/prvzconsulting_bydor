@@ -1,0 +1,499 @@
+/**
+ * npm run verify:core [-- --scenario a,b] [-- --json file]
+ *
+ * Every feature that existed before the framework modules: security headers, cookies, exposed files, secrets, DOM XSS, CORS and
+ * API data exposure, layout and runtime errors, WCAG, PCI / HIPAA / GDPR hygiene, API QA from an OpenAPI document, signed-in
+ * scans, PHI/PAN masking, Markdown / HTML / PDF / JSON / webhook outputs, CLI flags and exit codes, and resilience to stalled
+ * pages. Local harnesses only: no internet, no accounts. Hosts that would need the internet (trackers) are checked with the
+ * same fake page context the unit tests use, and the scenario says so.
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { ServerResponse } from 'node:http';
+import { checkCors } from '../../src/checks/cors';
+import { chromium } from 'playwright';
+import { runScan as runScanApi, scanFailureReport } from '../../src/api';
+import { hasSpecificGuidance } from '../../src/guidance';
+import { installNetworkGuard } from '../../src/utils/network-guard';
+import { checkDomSecurity } from '../../src/checks/dom-security';
+import { checkHeaders } from '../../src/checks/headers';
+import { checkLayout } from '../../src/checks/layout';
+import { checkWcag } from '../../src/checks/wcag';
+import { checkHipaaHygiene } from '../../src/checks/hipaa-hygiene';
+import { checkPaymentHygiene } from '../../src/checks/payment-hygiene';
+import { checkPrivacyA11y } from '../../src/checks/privacy-a11y';
+import { generateCertificateHtml } from '../../src/pdf-reporter';
+import { generateHtmlReport } from '../../src/html-reporter';
+import { renderMarkdown, MARKER } from '../../src/reporter';
+import { buildJsonPayload, buildSlackPayload, buildTeamsPayload } from '../../src/webhook-reporter';
+import { runScan } from '../../src/scanner';
+import type { ScanResult } from '../../src/types';
+import { fakeContext, html, request } from '../../test/helpers';
+import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
+import { config, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario } from './lib';
+
+/** Everything a user could see. `raw: false` leaves out the unmasked finding objects, to test that the reporters mask on their own. */
+const everything = (r: ScanResult, raw = true) => (raw ? JSON.stringify(r.findings) : '') + renderMarkdown(r, 'critical') + generateHtmlReport(r, r.targetUrl, 'critical') + generateCertificateHtml(r, 'critical', {}) + JSON.stringify(buildJsonPayload(r, 'critical')) + JSON.stringify(buildSlackPayload(r, 'critical')) + JSON.stringify(buildTeamsPayload(r, 'critical'));
+const gate = (r: ScanResult) => r.findings.filter((f) => f.severity === 'critical' || f.severity === 'warning').map((f) => `${f.id}:${f.severity}`);
+const json = (res: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+const bearer = [{ bearer: [] }];
+
+// ── Scenarios ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const scenarios: Scenario[] = [
+  {
+    name: 'bad-site',
+    describe: 'a site that is wrong in every way: headers, cookies, exposed files, secrets, DOM XSS, CORS, layout, WCAG, crawl',
+    async run(r) {
+      const { result, fixture } = await scanRoutes(badSite(), '/', { maxPages: 4 });
+      r.equal('maxPages: 4 scans exactly four pages, though more are linked', result.pages.length, 4, ['feature:crawl']);
+      r.check('the crawler never leaves the site (an off-site link was on the page)', result.pages.every((p) => p.startsWith(`http://127.0.0.1:${new URL(fixture.origin).port}/`)) && !result.findings.some((f) => /offsite\.verify\.invalid/.test(JSON.stringify(f))), result.pages.join(', '), ['feature:crawl']);
+      r.check('no check crashed', !result.findings.some((f) => /check-error/.test(f.id)), result.findings.filter((f) => /check-error/.test(f.id)).map((f) => f.detail).join('; '));
+      // headers
+      r.has(result, 'headers/csp-missing', 'warning'); r.has(result, 'headers/xfo-missing', 'warning');
+      r.has(result, 'headers/xcto-missing', 'warning'); r.has(result, 'headers/referrer-policy-missing', 'warning');
+      r.has(result, 'headers/hsts-missing', 'info', 'on plain http');
+      r.lacks(result, 'cors/unauth-pii', 'when the API request carried a session cookie (it is not anonymous)');
+      const cookies = result.findings.filter((f) => f.id === 'headers/cookie-flags');
+      r.check('cookie without HttpOnly and SameSite is a warning naming both', cookies.some((f) => /`sess`/.test(f.title) && /HttpOnly, SameSite/.test(f.title) && f.severity === 'warning'), JSON.stringify(cookies.map((f) => f.title)), ['headers/cookie-flags']);
+      r.check('an HttpOnly cookie is only faulted for what it lacks', cookies.some((f) => /`prefs`/.test(f.title) && !/HttpOnly/.test(f.title)), JSON.stringify(cookies.map((f) => f.title)));
+      // exposed files
+      r.has(result, 'headers/exposed-env', 'critical'); r.has(result, 'headers/exposed-git', 'critical');
+      r.has(result, 'headers/exposed-swagger', 'warning'); r.has(result, 'headers/exposed-openapi', 'warning');
+      // secrets
+      for (const id of Object.keys(PLANTED)) r.has(result, id, 'critical', '(planted in /app.js)');
+      r.has(result, 'secrets/url-query-leak', 'critical'); r.has(result, 'secrets/console-leak', 'critical');
+      const reported = new Set(result.findings.filter((f) => f.category === 'secrets' && f.severity !== 'pass').map((f) => f.id));
+      r.check('only the planted rules plus the query and console leaks are reported (the Stripe publishable key and Supabase anon JWT are not)', reported.size === Object.keys(PLANTED).length + 2, [...reported].join(), ['feature:public-key-allowlist']);
+      r.excludes('the publishable key is not echoed', everything(result), 'pk_live_51VerifySafe');
+      // DOM XSS
+      for (const id of ['dom/url-to-sink', 'dom/untrusted-script-or-iframe', 'dom/insecure-postmessage']) r.has(result, id, 'critical');
+      r.has(result, 'dom/javascript-href', 'warning');
+      // CORS
+      r.has(result, 'cors/wildcard-credentials', 'critical'); r.has(result, 'cors/reflected-origin-credentials', 'critical');
+      // API hygiene seen in traffic
+      r.has(result, 'api/cache-or-nosniff', 'warning');
+      // layout / runtime, both viewports
+      for (const vp of ['desktop', 'mobile']) {
+        r.has(result, `layout/overflow-${vp}`, 'warning'); r.has(result, `layout/obscured-${vp}`, 'warning');
+        r.has(result, `layout/broken-images-${vp}`, 'warning'); r.has(result, `layout/http-5xx-${vp}`, 'critical');
+        r.has(result, `layout/console-errors-${vp}`, 'warning');
+      }
+      r.has(result, 'layout/broken-link', 'warning', '(a linked page returned 404 while crawling)');
+      // WCAG
+      const wcag = result.findings.filter((f) => f.id === 'a11y/wcag-violation');
+      for (const [rule, re] of [['contrast', /contrast/i], ['title', /<title>/i], ['lang', /lang attribute/i], ['alt text', /alternative text/i], ['form labels', /labels/i], ['link text', /discernible text/i]] as const) {
+        r.check(`axe reports ${rule}`, wcag.some((f) => re.test(f.title)), wcag.map((f) => f.title).join(' | '), ['a11y/wcag-violation']);
+      }
+      r.check('missing alt text is critical', wcag.some((f) => f.severity === 'critical' && /alternative text/i.test(f.title)), 'no critical alt-text finding');
+      r.has(result, 'a11y/wcag-summary', 'info');
+      // crawl
+      r.check('the crawl followed same-origin links (pages scanned)', result.pages.length >= 2, `pages: ${result.pages.length}`, ['feature:crawl']);
+      // read-only + redaction
+      r.check('Bydor sent no POST, PUT or DELETE', fixture.hits.every((h) => ['GET', 'HEAD', 'OPTIONS'].includes(h.method)), JSON.stringify(fixture.hits.filter((h) => !['GET', 'HEAD', 'OPTIONS'].includes(h.method)).map((h) => h.method + h.url)), ['feature:read-only']);
+      const out = everything(result);
+      for (const [id, tail] of Object.entries(SECRET_TAILS)) r.excludes(`${id}: the secret value is never in any report`, out, tail, ['feature:redaction']);
+      r.excludes('the console secret value is never reported', out, CONSOLE_SECRET);
+      r.excludes('the query-string token is never reported', out, 'abc123def');
+      r.excludes('the personal email from the API is never reported', out, FAKE_EMAIL);
+    },
+  },
+  {
+    name: 'clean-site',
+    describe: 'a correct site produces every pass and no warning or critical finding',
+    async run(r) {
+      const { result } = await scanRoutes(cleanSite(), '/', { maxPages: 2 });
+      r.equal('no warnings or critical findings', gate(result).filter((x) => !/broken-images/.test(x)), []);
+      for (const id of ['headers/ok', 'secrets/none', 'dom/ok', 'cors/none', 'a11y/ok', 'layout/ok-desktop', 'layout/ok-mobile', 'gdpr/ok']) r.has(result, id, 'pass');
+      const hsts = result.findings.find((f) => f.id === 'headers/hsts-missing');
+      r.check('HSTS is informational on plain http, never a warning', !hsts || hsts.severity === 'info', hsts?.severity ?? '');
+    },
+  },
+  {
+    name: 'unauth-api',
+    describe: 'an anonymous API returning personal data (cookie-less visitor), and a protected API that passes',
+    async run(r) {
+      const open: Record<string, Handler> = {
+        '/': (_q, res) => html(res, `<!doctype html><html lang="en"><head><title>x</title></head><body><main><h1>x</h1></main><script>fetch('/api/people', { headers: { 'x-fixture-page': '1' } }).then((r) => r.text());</script></body></html>`),
+        '/api/people': (_q, res) => json(res, [{ id: 1, email: FAKE_EMAIL, phone: '+1-555-0100' }], 200, { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }),
+      };
+      const exposed = (await scanRoutes(open, '/')).result;
+      const pii = r.has(exposed, 'cors/unauth-pii', 'warning');
+      r.match('the fields are named', pii?.detail ?? '', /email, phone|phone, email/);
+      r.excludes('the value is never reported', everything(exposed), FAKE_EMAIL, ['feature:redaction']);
+      const guarded: Record<string, Handler> = {
+        '/': open['/'],
+        '/api/people': (_q, res) => json(res, { error: 'unauthorized' }, 401, { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }),
+      };
+      const safe = (await scanRoutes(guarded, '/')).result;
+      r.has(safe, 'cors/ok', 'pass', 'for a protected API');
+      r.lacks(safe, 'cors/unauth-pii');
+      const dead = (await scanRoutes({ '/': (_q, res) => html(res, `<!doctype html><html lang="en"><head><title>x</title></head><body><main><h1>x</h1></main><script>fetch('/api/never', { headers: { 'x-fixture-page': '1' } });</script></body></html>`), '/api/never': () => { /* never answers */ } }, '/')).result;
+      r.has(dead, 'cors/unreachable', 'info', '(an /api call that never answers)');
+    },
+  },
+  {
+    name: 'context-https',
+    describe: 'HSTS, CORS secrets, payment and tracker checks that need an https site or third-party hosts (fake page context, no network)',
+    async run(r) {
+      const h = (mainHeaders: Record<string, string>) => checkHeaders(fakeContext('https://app.example/', { mainHeaders }));
+      r.has(await h({}), 'headers/hsts-missing', 'warning', 'on https');
+      const weak = r.has(await h({ 'strict-transport-security': 'max-age=3600' }), 'headers/hsts-weak', 'warning');
+      r.match('the short max-age is reported', weak?.detail ?? '', /max-age=3600/);
+      r.lacks(await h({ 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'content-security-policy': "default-src 'self'", 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }), 'headers/hsts-weak', 'for a year-long max-age');
+
+      const body = JSON.stringify({ user: { password: 'verify-fake-password-1', email: FAKE_EMAIL } });
+      const third = await checkCors(fakeContext('https://app.example/', { resources: [{ url: 'https://api.thirdparty.example/api/me', method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json', headers: {}, setCookies: [], requestHeaders: {}, body, viewport: 'desktop' }] as never }));
+      const f = r.has(third, 'cors/unauth-secrets', 'critical', '(secret field on a third-party API)');
+      r.excludes('the password value is not reported', JSON.stringify(f), 'verify-fake-password-1', ['feature:redaction']);
+
+      const pay = await checkPaymentHygiene(fakeContext('https://shop.example/checkout', {}, { dom: { insecure: ['http://cdn.example/a.js'] } }));
+      r.has(pay, 'payment/insecure-checkout', 'critical', '(mixed content on a checkout page)');
+      const noSri = await checkPaymentHygiene(fakeContext('https://shop.example/checkout', { requests: [request('https://js.stripe.com/v3/')] }));
+      r.has(noSri, 'payment/checkout-csp-or-sri', 'warning');
+      const unread = fakeContext('https://shop.example/checkout');
+      (unread.visits[0].page as unknown as { evaluate: () => Promise<never> }).evaluate = async () => { throw new Error('timeout'); };
+      r.has(await checkPaymentHygiene(unread), 'payment/not-analyzed', 'info', '(an unreadable page does not pass)');
+      r.has(await checkPaymentHygiene(fakeContext('https://shop.example/about', {}, { compliance: { auto: false, modules: ['pci'] } })), 'payment/ok', 'pass');
+
+      const trackers = await checkPrivacyA11y(fakeContext('https://shop.example/', { requests: [request('https://www.google-analytics.com/g/collect'), request('https://connect.facebook.net/en_US/fbevents.js')] }));
+      const g = r.has(trackers, 'gdpr/pre-consent-tracker', 'warning');
+      r.match('trackers are named', g?.detail ?? '', /Google Analytics.*Meta Pixel|Meta Pixel.*Google Analytics/);
+      r.has(await checkPrivacyA11y(fakeContext('https://shop.example/', { requests: [request('https://fonts.googleapis.com/css')] })), 'gdpr/ok', 'pass', '(fonts are not trackers)');
+      r.equal('a signed-in scan skips GDPR unless named', (await checkPrivacyA11y(fakeContext('https://shop.example/', { requests: [request('https://www.google-analytics.com/a.js')] }, { authenticated: true }))).length, 0);
+
+      const hip = await checkHipaaHygiene(fakeContext('https://clinic.example/patient/portal', { requests: [request('https://www.google-analytics.com/g/collect')] }, { authenticated: true }));
+      r.has(hip, 'hipaa/third-party-tracker', 'warning', '(ad tracker on a patient page)');
+    },
+  },
+  {
+    name: 'pci',
+    describe: 'a raw card field on the page is critical; hosted fields with CSP and SRI pass; --compliance gates the module',
+    async run(r) {
+      const CHECKOUT = (inner: string, extra = '') => `<!doctype html><html lang="en"><head><title>Checkout</title><style>input,button{min-height:32px;margin:6px 0;display:block}</style>${extra}</head><body><main><h1>Checkout</h1><form>${inner}</form></main></body></html>`;
+      const raw = { '/checkout': (_q: unknown, res: ServerResponse) => html(res, CHECKOUT('<label for="n">Card number</label><input id="n" autocomplete="cc-number"><label for="c">CVC</label><input id="c" name="cvc">')) };
+      const bad = (await scanRoutes(raw, '/checkout')).result;
+      const f = r.has(bad, 'payment/raw-card-input', 'critical');
+      r.match('the offending fields are named', f?.detail ?? '', /\bn, cvc\b/);
+      const hosted = (await scanRoutes({
+        '/checkout': (_q, res) => html(res, CHECKOUT('<iframe title="Secure card fields" src="/hosted" width="320" height="120"></iframe><button type="submit">Pay</button>', '<script src="/app.js" integrity="sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC"></script>'), { 'content-security-policy': "default-src 'self'; script-src 'self'; frame-src 'self'" }),
+        '/hosted': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Hosted</title></head><body><label for="n">Card number</label><input id="n" autocomplete="cc-number"></body></html>'),
+        '/app.js': (_q, res) => { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end('1;'); },
+      }, '/checkout')).result;
+      r.has(hosted, 'payment/ok', 'pass', 'for hosted fields');
+      r.lacks(hosted, 'payment/raw-card-input');
+      const off = (await scanRoutes(raw, '/checkout', { compliance: { auto: false, modules: ['gdpr'] } })).result;
+      r.check('--compliance gdpr alone skips the PCI module', !off.findings.some((x) => x.category === 'pci' || x.id.startsWith('payment/')), 'payment finding present', ['feature:compliance-flag']);
+      const forced = (await scanRoutes(raw, '/checkout', { compliance: { auto: false, modules: ['pci'] } })).result;
+      r.has(forced, 'payment/raw-card-input', 'critical', 'when --compliance pci');
+    },
+  },
+  {
+    name: 'hipaa-phi',
+    describe: 'a patient portal: PHI in the URL and console is critical and masked everywhere; responses are cacheable',
+    async run(r) {
+      const logs: string[] = [];
+      const page = `<!doctype html><html lang="en"><head><title>Portal</title></head><body><main><h1>Patient portal</h1><script>console.log('SSN=123-45-6789'); fetch('/api/visit?mrn=987654').catch(() => {});</script></main></body></html>`;
+      const { result } = await scanRoutes({
+        '/patient/portal': (_q, res) => html(res, page),
+        '/api/visit': (_q, res) => json(res, { ok: true }),
+      }, '/patient/portal?ref=123-45-6789&mrn=987654', { log: (m) => logs.push(m) });
+      const phi = r.has(result, 'hipaa/phi-in-url-or-console', 'critical');
+      r.has(result, 'hipaa/cacheable-portal-page', 'warning');
+      r.match('the SSN is masked', phi?.detail ?? '', /ssn=\[REDACTED-PHI\]/i);
+      r.match('the MRN is masked', phi?.detail ?? '', /mrn=\[REDACTED-PHI\]/);
+      const out = everything(result) + logs.join('\n');
+      for (const raw of ['123-45-6789', '987654']) r.excludes(`"${raw}" never reaches a finding, report, certificate, webhook or log`, out, raw, ['feature:phi-masking']);
+      r.match('the scan log shows the masked target', logs.join('\n'), /REDACTED-PHI/);
+    },
+  },
+  {
+    name: 'api-qa',
+    describe: 'an OpenAPI document drives read-only API QA: unauthenticated 200s, field leaks, GraphQL introspection, spec mismatch',
+    async run(r) {
+      const calls: { method: string; url: string }[] = [];
+      const fx = await serve((req, res) => {
+        calls.push({ method: req.method ?? '', url: req.url ?? '' });
+        const url = (req.url ?? '').split('?')[0];
+        const safe = { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
+        const authed = req.headers.authorization === 'Bearer verify-token-123';
+        if (url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return void res.end('<!doctype html><html lang="en"><head><title>t</title></head><body><main>ok</main></body></html>'); }
+        if (url === '/api/open') return json(res, [{ id: 1, email: FAKE_EMAIL }]);
+        if (url === '/api/guarded') return authed ? json(res, { user: { passwordHash: '$2b$10$verifyfakehashvalue' } }, 200, safe) : json(res, { error: 'no' }, 401, safe);
+        if (url === '/api/public') return json(res, { plans: ['free'] }, 200, safe);
+        if (url === '/graphql' && req.method === 'POST') return json(res, { data: { __schema: { queryType: { name: 'Query' } } } });
+        json(res, {}, 404);
+      });
+      const dir = tempDir('api');
+      try {
+        const spec = path.join(dir, 'openapi.json');
+        fs.writeFileSync(spec, JSON.stringify({ openapi: '3.0.0', security: bearer, paths: {
+          '/api/open': { get: {}, post: {}, delete: {} }, '/api/guarded': { get: {} }, '/api/public': { get: { security: [] } }, '/graphql': { post: {} },
+          '/api/item/{id}': { get: {} },
+        } }));
+        const result = await scan(`${fx.origin}/`, { extraHeaders: { Authorization: 'Bearer verify-token-123' }, openapi: spec });
+        const unauth = r.has(result, 'api/unauth-endpoint', 'critical');
+        r.equal('only /api/open is unauthenticated', unauth?.location, `${fx.origin}/api/open`);
+        r.has(result, 'api/sensitive-field-leak', 'critical');
+        r.has(result, 'api/graphql-introspection', 'warning');
+        r.has(result, 'api/cache-or-nosniff', 'warning');
+        r.has(result, 'api/not-tested', 'info', '(a path parameter without an example)');
+        r.check('only reads were sent (plus the one GraphQL introspection POST)', calls.every((c) => c.method === 'GET' || (c.method === 'POST' && c.url === '/graphql')), JSON.stringify(calls.filter((c) => c.method !== 'GET')), ['feature:read-only']);
+        r.excludes('field values are never reported', everything(result), 'verifyfakehashvalue', ['feature:redaction']);
+        r.excludes('the bearer token is never reported', everything(result), 'verify-token-123');
+        r.match('the API category appears in the Markdown report', renderMarkdown(result, 'critical'), /Security · API QA/);
+
+        const mismatch = path.join(dir, 'ghost.json');
+        fs.writeFileSync(mismatch, JSON.stringify({ openapi: '3.0.0', security: bearer, paths: { '/api/ghost': { get: {} } } }));
+        r.has(await scan(`${fx.origin}/`, { openapi: mismatch }), 'api/spec-mismatch', 'warning', '(no endpoint in the document answers)');
+
+        const all401 = path.join(dir, 'ok.json');
+        fs.writeFileSync(all401, JSON.stringify({ openapi: '3.0.0', security: bearer, paths: { '/api/guarded': { get: {} } } }));
+        r.has(await scan(`${fx.origin}/`, { openapi: all401 }), 'api/ok', 'pass', '(every endpoint answers 401)');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); await fx.close(); }
+    },
+  },
+  {
+    name: 'auth',
+    describe: 'form login and storageState scans reach pages behind a login, and the password and session never leave',
+    async run(r) {
+      const PASSWORD = 'Verify-Fake-Pw-77!'; const SESSION = 'sess_verify_9f8e7d6c5b4a';
+      const page = (res: ServerResponse, body: string) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(`<!doctype html><html lang="en"><head><title>t</title></head><body>${body}</body></html>`); };
+      const fx = await serve((req, res, body) => {
+        if (req.url === '/login' && req.method === 'POST') {
+          const form = new URLSearchParams(body);
+          const ok = form.get('email') === 'qa@example.invalid' && form.get('password') === PASSWORD;
+          res.writeHead(302, ok ? { location: '/dashboard', 'set-cookie': `session=${SESSION}; Path=/` } : { location: '/login' });
+          return void res.end();
+        }
+        if (req.url === '/login') return page(res, '<main><form method="post" action="/login"><input name="email" type="email" aria-label="Email"><input name="password" type="password" aria-label="Password"><button>Sign in</button></form></main>');
+        if (!req.headers.cookie?.includes(`session=${SESSION}`)) { res.writeHead(302, { location: '/login' }); return void res.end(); }
+        if (req.url === '/dashboard') return page(res, `<main><h1>Dashboard</h1><a href="/settings">Settings</a></main><script>console.log("password: ${PASSWORD}", document.cookie)</script>`);
+        if (req.url === '/settings') return page(res, `<main><h1>Settings</h1></main><script>console.error("sync failed for ${SESSION}")</script>`);
+        res.writeHead(404); res.end();
+      });
+      const dir = tempDir('auth');
+      try {
+        const signedIn = await scan(`${fx.origin}/dashboard`, { auth: { login: { url: `${fx.origin}/login`, username: 'qa@example.invalid', password: PASSWORD } }, maxPages: 2 });
+        r.has(signedIn, 'secrets/console-leak', 'critical', '(behind the login)');
+        r.check('the page behind the login was scanned', signedIn.pages.some((p) => /dashboard/.test(p)), signedIn.pages.join(), ['feature:auth-login']);
+        r.excludes('the password is never reported', everything(signedIn) + JSON.stringify(signedIn.pages), PASSWORD, ['feature:redaction']);
+        r.excludes('the session value is never reported', everything(signedIn), SESSION);
+        r.lacks(signedIn, 'gdpr/ok', '(GDPR is skipped for signed-in scans)');
+
+        const bad = await scan(`${fx.origin}/dashboard`, { auth: { login: { url: `${fx.origin}/login`, username: 'qa@example.invalid', password: 'wrong-password-xyz' } } }).then(() => 'scanned', (e: Error) => e.message);
+        r.check('a wrong password fails the scan without quoting it', bad !== 'scanned' && !String(bad).includes('wrong-password-xyz'), String(bad), ['feature:auth-login-error']);
+
+        const state = path.join(dir, 'state.json');
+        fs.writeFileSync(state, JSON.stringify({ cookies: [{ name: 'session', value: SESSION, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [] }));
+        const viaState = await scan(`${fx.origin}/dashboard`, { auth: { storageStatePath: state } });
+        r.has(viaState, 'secrets/console-leak', 'critical', '(via --auth-state)');
+        r.check('--auth-state reaches the protected page', viaState.pages.some((p) => /dashboard/.test(p)), viaState.pages.join(), ['feature:auth-state']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); await fx.close(); }
+    },
+  },
+  {
+    name: 'resilience',
+    slow: true,
+    describe: 'a stalled image, a never-ending POST, a never-ending document and an unreachable host never hang or crash the scan',
+    async run(r) {
+      const t0 = Date.now();
+      const stalled = (await scanRoutes({
+        '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Slow</title></head><body><main><h1>Slow page</h1><img src="/never.gif" alt=""></main><script>fetch("/beacon", { method: "POST", body: "x", headers: { "x-fixture-page": "1" } });</script></body></html>'),
+        '/never.gif': (_q, res) => { res.writeHead(200, { 'content-type': 'image/gif', 'content-length': '1000' }); res.write('GIF89a'); },
+        '/beacon': (_q, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); },
+      }, '/')).result;
+      r.check(`a page with a stalled image and a never-ending POST finished (${((Date.now() - t0) / 1000).toFixed(0)}s)`, Date.now() - t0 < 140_000, 'too slow', ['feature:stalled-request-guard']);
+      r.check('and still produced findings, with no crashed check', stalled.findings.length > 0 && !stalled.findings.some((f) => /check-error/.test(f.id)), 'no findings or a crashed check');
+
+      const hang = await serve((_q, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.write('<html><body>'); });
+      const t1 = Date.now();
+      const failure = await runScan({ targetUrl: `${hang.origin}/`, extraHeaders: {}, config }).then(() => 'scanned', (e: Error) => e.message);
+      await hang.close();
+      r.check(`a document that never finishes is reported as an error, not a hang (${((Date.now() - t1) / 1000).toFixed(0)}s)`, failure !== 'scanned' && Date.now() - t1 < 120_000, String(failure), ['feature:stalled-request-guard']);
+
+      const closed = await serve(() => undefined); const origin = closed.origin; await closed.close();
+      const down = await runScan({ targetUrl: `${origin}/`, extraHeaders: {}, config }).then(() => 'scanned', (e: Error) => e.message);
+      r.check('an unreachable host is an error with a readable message', down !== 'scanned' && /\S/.test(String(down)), String(down), ['scan/failed']);
+
+      const crawl = (await scanRoutes({
+        '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><a href="/reset">Broken</a></main></body></html>'),
+        '/reset': (q) => { q.socket.destroy(); },
+      }, '/', { maxPages: 3 })).result;
+      r.has(crawl, 'layout/page-unreachable', 'warning', '(a linked page whose connection is reset)');
+    },
+  },
+  {
+    name: 'main-status',
+    describe: 'an entry page that returns 500 is a critical finding, not a pass',
+    async run(r) {
+      const { result } = await scanRoutes({ '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Err</title></head><body><main>boom</main></body></html>', {}, 500) }, '/');
+      r.has(result, 'layout/main-status', 'critical');
+    },
+  },
+  {
+    name: 'failure-modes',
+    describe: 'a page that cannot be read says so (info or warning) instead of passing, and a clean patient portal passes',
+    async run(r) {
+      const broken = (evaluate: () => never) => fakeContext('https://app.example/', { consoleErrors: [], pageErrors: [] }, { evaluate });
+      const boom = () => { throw new Error('page frozen'); };
+      r.has(await checkDomSecurity(broken(boom)), 'dom/not-analyzed', 'info', '(inline scripts could not be read)');
+      r.has(await checkWcag(broken(boom)), 'a11y/not-analyzed', 'info', '(axe could not run)');
+      const layout = await checkLayout(broken(boom));
+      r.has(layout, 'layout/unmeasured-desktop', 'warning', '(a frozen page)');
+      r.has(await checkLayout(fakeContext('https://app.example/', { name: 'mobile', consoleErrors: [], pageErrors: [] }, { evaluate: boom as never })), 'layout/unmeasured-mobile', 'warning', '(a frozen mobile page)');
+      const quiet = await checkHipaaHygiene(fakeContext('https://clinic.example/patient/portal', { mainHeaders: { 'cache-control': 'no-store' }, resources: [] }, { authenticated: true }));
+      r.has(quiet, 'hipaa/ok', 'pass', '(a patient route with nothing wrong)');
+    },
+  },
+  {
+    name: 'web-ui-contract',
+    describe: 'runScan(config) returns a ScanReport with plain-language guidance on every finding; fast mode scans desktop only; the SSRF guard refuses private networks',
+    async run(r) {
+      const fx = await serveRoutes(badSite());
+      try {
+        const report = await runScanApi({ targetUrl: `${fx.origin}/`, maxPages: 2, fast: true });
+        r.equal('schema version', report.schemaVersion, 1, ['feature:scan-report']);
+        r.equal('a site with critical findings has the verdict "fail"', report.verdict, 'fail');
+        r.check('counts add up to the findings', Object.values(report.counts).reduce((a, b) => a + b, 0) === report.findings.length, JSON.stringify(report.counts));
+        r.match('the plain summary is a sentence a non-engineer can read', report.plainSummary, /^Bydor scanned 2 pages of http:\/\/127\.0\.0\.1:\d+\/ in \d+ seconds without changing anything\. It found \d+ serious problems? and \d+ items? worth fixing\. Start with: /);
+        const bare = report.findings.filter((f) => !f.plainSummary || !f.howToFix.length || !f.fixSnippet?.code || !f.area);
+        r.check('every finding has a plain summary, ordered steps, a snippet and an area', bare.length === 0, bare.map((f) => f.id).join(', '), ['feature:scan-report']);
+        r.check('and none of them fell through to the generic fallback', report.findings.every((f) => hasSpecificGuidance(f.id)), report.findings.filter((f) => !hasSpecificGuidance(f.id)).map((f) => f.id).join(', '));
+        r.check('findings are sorted most serious first', report.findings.every((f, i) => i === 0 || ['critical', 'warning', 'info', 'pass'].indexOf(report.findings[i - 1].severity) <= ['critical', 'warning', 'info', 'pass'].indexOf(f.severity)), 'unsorted');
+        r.excludes('no planted secret is in the report', JSON.stringify(report), PLANTED['secrets/stripe-secret-key']);
+        r.check('fast mode scanned the desktop viewport only: no mobile findings', !report.findings.some((f) => /-mobile$/.test(f.id)) && report.findings.some((f) => /-desktop$/.test(f.id)), report.findings.map((f) => f.id).filter((id) => /layout/.test(id)).join(','), ['feature:fast-mode']);
+      } finally { await fx.close(); }
+
+      const ok = await serveRoutes(cleanSite());
+      try {
+        const clean = await runScanApi({ targetUrl: `${ok.origin}/`, fast: true });
+        r.check('a clean site is "pass" or "attention", never "fail"', clean.verdict !== 'fail', `${clean.verdict}: ${clean.findings.filter((f) => f.severity === 'critical').map((f) => f.id)}`);
+        const dir = tempDir('report-json');
+        try {
+          const file = path.join(dir, 'report.json');
+          const cli = await runCli([`${ok.origin}/`, '--fail-on', 'none', '--fast', '--compliance', 'none', '--report-json', file]);
+          const fromCli = JSON.parse(fs.readFileSync(file, 'utf8'));
+          r.check('the CLI writes the same report with --report-json (and accepts --fast)', cli.code === 0 && fromCli.schemaVersion === 1 && fromCli.findings.every((f: { howToFix: string[] }) => f.howToFix.length), `exit ${cli.code}: ${cli.stderr.slice(0, 200)}`, ['feature:cli-report-json']);
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+        r.check('and still has guidance on its passing findings', clean.findings.every((f) => f.howToFix.length && f.fixSnippet.code), 'a passing finding had no guidance');
+      } finally { await ok.close(); }
+
+      await runScanApi({ targetUrl: 'http://127.0.0.1:9/', blockPrivateNetworks: true }).then(
+        () => r.check('blockPrivateNetworks refuses a loopback target', false, 'the scan ran'),
+        (e) => r.match('blockPrivateNetworks refuses a loopback target', String((e as Error).message), /Refusing to scan 127\.0\.0\.1: it resolves to a private/, ['feature:ssrf-guard']),
+      );
+      await runScanApi({ targetUrl: 'http://169.254.169.254/latest/meta-data/', blockPrivateNetworks: true }).then(
+        () => r.check('and the cloud metadata address', false, 'the scan ran'),
+        (e) => r.match('and the cloud metadata address', String((e as Error).message), /Refusing to scan 169\.254\.169\.254/),
+      );
+      r.match('a failed scan can still be shown as a report', scanFailureReport('https://x.example/', 'timed out').plainSummary, /serious problem/);
+
+      // The browser itself cannot be steered to a private address by the page (a redirect or a sub-request).
+      const target = await serve((_req, res) => { res.writeHead(200); res.end('internal'); });
+      const browser = await chromium.launch({ headless: true });
+      try {
+        const context = await browser.newContext();
+        const guard = await installNetworkGuard(context, async (host) => (host === 'internal.test' ? ['10.0.0.8'] : ['93.184.216.34']));
+        const p = await context.newPage();
+        const port = new URL(target.origin).port;
+        const outcome = await p.goto(`http://internal.test:${port}/`, { timeout: 8_000 }).then(() => 'loaded', (e) => String(e.message));
+        r.match('the browser is stopped from loading a name that resolves to a private address', outcome, /ERR_BLOCKED_BY_CLIENT/, ['feature:ssrf-guard']);
+        r.equal('and the private server received nothing', target.hits.length, 0);
+        r.check('the blocked host is recorded', guard.blocked.includes('internal.test'), guard.blocked.join(','));
+      } finally { await browser.close(); await target.close(); }
+    },
+  },
+  {
+    name: 'reports',
+    describe: 'Markdown, HTML, certificate, JSON, Slack and Teams outputs carry the findings and mask PAN, SSN, DOB and MRN',
+    async run(r) {
+      const { result } = await scanRoutes(badSite(), '/');
+      const md = renderMarkdown(result, 'critical');
+      r.check('Markdown starts with the PR-comment marker and a verdict', md.startsWith(MARKER) && /FAIL|PASS/.test(md), md.slice(0, 120), ['feature:report-markdown']);
+      r.match('Markdown groups findings by area', md, /Security · Secrets/);
+      const page = generateHtmlReport(result, result.targetUrl, 'critical');
+      r.check('the HTML report is self-contained and lists findings', /<html/i.test(page) && /secrets\/stripe-secret-key/.test(page) && !/<script[^>]+src=/i.test(page), 'html report incomplete', ['feature:report-html']);
+      const cert = generateCertificateHtml(result, 'critical', { sha: 'abc1234', branch: 'main' });
+      r.check('the certificate shows the commit and the verdict', /abc1234/.test(cert) && /main/.test(cert), 'certificate incomplete', ['feature:report-pdf']);
+      const payload = buildJsonPayload(result, 'critical');
+      r.check('the JSON payload has verdict, counts and findings', payload.verdict === 'fail' && payload.counts.critical > 0 && payload.findings.length > 10, JSON.stringify(payload.counts), ['feature:report-json']);
+      r.check('Slack and Teams payloads are built', JSON.stringify(buildSlackPayload(result, 'critical')).length > 50 && JSON.stringify(buildTeamsPayload(result, 'critical')).length > 50, 'empty payload', ['feature:webhooks']);
+      const lax = buildJsonPayload(result, 'none');
+      r.equal('--fail-on none never fails the verdict', lax.verdict, 'pass');
+      // The global sanitiser is the safety net for a finding that forgot to mask.
+      const dirty: ScanResult = { targetUrl: 'https://clinic.example/patient?mrn=987654', pages: ['https://clinic.example/patient?mrn=987654'], ignoredCount: 0, durationMs: 1, findings: [{
+        id: 'secrets/console-leak', category: 'secrets', severity: 'critical', title: 'Logged ssn=123-45-6789',
+        detail: 'patient 123-45-6789 card 4111111111111111 and 4111 1111 1111 1111, dob=1980-02-03, mrn=987654', remediation: 'Remove mrn=987654', location: 'https://clinic.example/p?mrn=987654',
+      }] };
+      const all = everything(dirty, false);
+      for (const raw of ['123-45-6789', '4111111111111111', '4111 1111 1111 1111', '1980-02-03', '987654']) r.excludes(`"${raw}" is masked in every output`, all, raw, ['feature:pan-masking']);
+    },
+  },
+  {
+    name: 'cli',
+    describe: 'the real CLI: outputs, exit codes, config, flags, webhooks, errors',
+    async run(r) {
+      const site = await serve((req, res, body) => { const h = badSite()[(req.url ?? '/').split('?')[0]]; if (h) h(req, res, body); else { res.writeHead(404); res.end(); } });
+      const sink = await serve((_q, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); });
+      const dir = tempDir('cli');
+      try {
+        const md = path.join(dir, 'report.md'); const htmlFile = path.join(dir, 'report.html'); const pdf = path.join(dir, 'cert.pdf');
+        const full = await runCli([`${site.origin}/`, '--fail-on', 'critical', '--output', md, '--html', htmlFile, '--pdf', pdf, '--slack-webhook', `${sink.origin}/slack`, '--teams-webhook', `${sink.origin}/teams`, '--webhook-url', `${sink.origin}/json`, '--notify-on', 'all', '--max-pages', '2', '--compliance', 'auto', '--framework', 'auto']);
+        r.equal('a site with critical findings exits 1', full.code, 1, ['feature:exit-code']);
+        r.match('the Markdown report is printed', full.stdout, /Bydor Release Gate/, ['feature:cli']);
+        r.check('--output wrote the Markdown file', fs.existsSync(md) && fs.readFileSync(md, 'utf8').startsWith(MARKER), 'missing', ['feature:cli-output']);
+        r.check('--html wrote a self-contained HTML report', fs.existsSync(htmlFile) && /<html/i.test(fs.readFileSync(htmlFile, 'utf8')), 'missing', ['feature:cli-html']);
+        r.check('--pdf wrote a real PDF certificate', fs.existsSync(pdf) && fs.readFileSync(pdf).subarray(0, 4).toString() === '%PDF', 'missing or not a PDF', ['feature:cli-pdf']);
+        const sent = ['/slack', '/teams', '/json'].map((p) => sink.hits.find((h) => h.url === p));
+        r.check('Slack, Teams and generic webhooks each received one JSON POST', sent.every((h) => h?.method === 'POST' && JSON.parse(h.body) !== null), JSON.stringify(sink.hits.map((h) => h.url)), ['feature:webhooks']);
+        const generic = sent[2] ? JSON.parse(sent[2].body) : {};
+        r.check('the generic payload says fail and lists findings', generic.verdict === 'fail' && Array.isArray(generic.findings) && generic.findings.length > 5, JSON.stringify(Object.keys(generic)));
+        r.check('no webhook carried a planted secret', !sink.hits.some((h) => Object.values(SECRET_TAILS).some((v) => h.body.includes(v))), 'secret in webhook body', ['feature:redaction']);
+        r.check('the CLI never sent a POST to the site', site.hits.every((h) => ['GET', 'HEAD', 'OPTIONS'].includes(h.method)), 'a write request reached the site', ['feature:read-only']);
+
+        const ignoreFile = path.join(dir, 'ignore.json');
+        fs.writeFileSync(ignoreFile, JSON.stringify({ ignoreRules: ['headers/csp-missing', 'headers/xfo-missing'], ignorePatterns: [] }));
+        const lax = await runCli([`${site.origin}/`, '--fail-on', 'none', '--config', ignoreFile, '--compliance', 'none', '--webhook-url', `${sink.origin}/lax`]);
+        r.equal('--fail-on none exits 0 even with critical findings', lax.code, 0, ['feature:fail-on']);
+        r.check('a passing run sends no webhook unless --notify-on all', !sink.hits.some((h) => h.url === '/lax'), 'a webhook was sent for a passing run');
+        r.excludes('--config ignoreRules removes the finding', lax.stdout, /headers\/csp-missing/, ['feature:config-allowlist']);
+        r.match('other findings remain', lax.stdout, /headers\/xcto-missing/);
+        r.excludes('--compliance none skips WCAG', lax.stdout, /a11y\/wcag/, ['feature:compliance-flag']);
+
+        const help = await runCli(['--help']);
+        r.check('--help prints usage and exits 0', help.code === 0 && /Usage: npm run test:local/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
+        const noArgs = await runCli([]);
+        r.equal('no URL exits 2', noArgs.code, 2);
+        const badFlag = await runCli([`${site.origin}/`, '--fail-on', 'nonsense']);
+        r.check('an invalid --fail-on exits 2 with a message', badFlag.code === 2 && /fail-on|Invalid/i.test(badFlag.stderr), badFlag.stderr.slice(0, 120), ['feature:cli-validation']);
+        const badFw = await runCli([`${site.origin}/`, '--framework', 'cobol']);
+        r.equal('an invalid --framework exits 2', badFw.code, 2);
+        const badComp = await runCli([`${site.origin}/`, '--compliance', 'nope']);
+        r.equal('an invalid --compliance exits 2', badComp.code, 2);
+        const down = await serve(() => undefined); const dead = down.origin; await down.close();
+        sink.hits.length = 0;
+        const unreachable = await runCli([`${dead}/`, '--fail-on', 'none', '--webhook-url', `${sink.origin}/fail`, '--notify-on', 'all']);
+        r.check('an unreachable target exits 2 with a clear error', unreachable.code === 2 && /\[bydor\] error/.test(unreachable.stderr), unreachable.stderr.slice(0, 160));
+        const failure = sink.hits.find((h) => h.url === '/fail');
+        r.check('the failure is sent to the webhook as scan/failed', !!failure && JSON.parse(failure.body).findings?.some((f: { id: string }) => f.id === 'scan/failed'), failure?.body.slice(0, 200) ?? 'no webhook call', ['scan/failed']);
+
+        // --headers and --auth each get a scan through a site that demands them.
+        const page = '<!doctype html><html lang="en"><head><title>In</title></head><body><main><h1>In</h1></main></body></html>';
+        const needHeader = await serve((req, res) => { const ok = req.headers['x-verify'] === 'yes'; res.writeHead(ok ? 200 : 403, { 'content-type': 'text/html' }); res.end(ok ? page : 'no'); });
+        const needBasic = await serve((req, res) => { const ok = req.headers.authorization === `Basic ${Buffer.from('qa:secret-pass').toString('base64')}`; res.writeHead(ok ? 200 : 401, { 'content-type': 'text/html', 'www-authenticate': 'Basic realm="v"' }); res.end(ok ? page : 'no'); });
+        try {
+          const blocked = await runCli([`${needHeader.origin}/`, '--fail-on', 'none', '--compliance', 'none']);
+          r.match('without --headers the guarded site is a main-status failure', blocked.stdout, /layout\/main-status/);
+          const viaHeader = await runCli([`${needHeader.origin}/`, '--headers', '{"x-verify":"yes"}', '--fail-on', 'none', '--compliance', 'none']);
+          r.check('--headers lets the scan through', !/layout\/main-status/.test(viaHeader.stdout) && viaHeader.code === 0, viaHeader.stdout.slice(0, 200), ['feature:cli-headers']);
+          const viaBasic = await runCli([`${needBasic.origin}/`, '--auth', 'qa:secret-pass', '--fail-on', 'none', '--compliance', 'none']);
+          r.check('--auth (HTTP Basic) lets the scan through', !/layout\/main-status/.test(viaBasic.stdout) && viaBasic.code === 0, viaBasic.stdout.slice(0, 200), ['feature:cli-basic-auth']);
+          r.excludes('the basic-auth password is never printed', viaBasic.stdout + viaBasic.stderr, 'secret-pass');
+        } finally { await needHeader.close(); await needBasic.close(); }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); await site.close(); await sink.close(); }
+    },
+  },
+];
+
+main(() => runSuite('core', scenarios));

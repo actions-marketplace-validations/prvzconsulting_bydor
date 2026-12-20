@@ -1,0 +1,21 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.COMPLIANCE_MODULES = exports.CATEGORIES = void 0;
+/** Every finding category. Adding one here is all the reporters need. */
+exports.CATEGORIES = {
+    secrets: { group: 'Security', label: 'Secrets', summary: 'Secrets' },
+    headers: { group: 'Security', label: 'Headers & exposure', summary: 'Headers/Exposure' },
+    cors: { group: 'Security', label: 'CORS & API data', summary: 'CORS/API' },
+    dom: { group: 'Security', label: 'DOM & XSS', summary: 'DOM/XSS' },
+    api: { group: 'Security', label: 'API QA', summary: 'API QA' },
+    layout: { group: 'QA', label: 'Layout & runtime', summary: 'Layout/Runtime' },
+    pci: { group: 'Compliance', label: 'PCI-DSS checkout hygiene', summary: 'PCI-DSS' },
+    hipaa: { group: 'Compliance', label: 'HIPAA portal hygiene', summary: 'HIPAA' },
+    gdpr: { group: 'Compliance', label: 'GDPR pre-consent hygiene', summary: 'GDPR' },
+    a11y: { group: 'Compliance', label: 'WCAG 2.1/2.2 accessibility', summary: 'WCAG' },
+    fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
+    salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },
+    ai: { group: 'Framework', label: 'AI / LLM integration hygiene', summary: 'AI/LLM' },
+};
+/** Compliance modules that can be switched on or off with --compliance. */
+exports.COMPLIANCE_MODULES = ['pci', 'hipaa', 'gdpr', 'a11y'];

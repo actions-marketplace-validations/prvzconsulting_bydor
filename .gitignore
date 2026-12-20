@@ -1,0 +1,15 @@
+node_modules
+*.log
+report.md
+bydor-*.html
+bydor-*.pdf
+*recovery_code*.txt
+*secret*.txt
+*.pdf
+*Project Context*
+*auth-state*.json
+*storage-state*.json
+*storageState*.json
+ground-truth*.json
+
+scripts/verify/.results/
