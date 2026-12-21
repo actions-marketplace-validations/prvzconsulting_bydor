@@ -79,6 +79,20 @@ const PAGE_CHECKS: NamedCheck[] = [
   { name: 'layout', category: 'layout', run: checkLayout },
 ];
 /** Names of the per-page checks in run order. Exposed so tests can pin the ordering (axe before layout). */
+/**
+ * Secrets from sessions that were refreshed during the scan, so they can be scrubbed from the output. Best effort: reading a
+ * heavy page's session state can be slow, and by this point every check has finished, so a slow or failing read must never
+ * discard the finished scan. It only means that context's refreshed values are not added to the scrub list.
+ */
+export async function refreshedSessionSecrets(contexts: readonly Pick<BrowserContext, 'storageState'>[], timeoutMs = 10_000): Promise<string[]> {
+  const out: string[] = [];
+  for (const context of contexts) {
+    const state = await withTimeout(context.storageState(), timeoutMs).catch(() => undefined);
+    out.push(...authSecrets(undefined, [state]));
+  }
+  return out;
+}
+
 export const pageCheckOrder = (): string[] => PAGE_CHECKS.map((c) => c.name);
 /** Run once for the whole origin. */
 const SITE_CHECKS: NamedCheck[] = [
@@ -389,7 +403,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
 
     // Sessions can be refreshed during the scan.
-    for (const context of contexts) secrets.push(...authSecrets(undefined, [await withTimeout(context.storageState(), 10_000)]));
+    secrets.push(...(await refreshedSessionSecrets(contexts)));
 
     // Allowlist first, so ignoring one route does not hide the same issue on another.
     const { kept, ignored } = applyConfig(found, opts.config);

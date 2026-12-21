@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.pageCheckOrder = void 0;
+exports.refreshedSessionSecrets = refreshedSessionSecrets;
 exports.mergeFindings = mergeFindings;
 exports.runScan = runScan;
 const playwright_1 = require("playwright");
@@ -56,6 +57,19 @@ const PAGE_CHECKS = [
     { name: 'layout', category: 'layout', run: layout_1.checkLayout },
 ];
 /** Names of the per-page checks in run order. Exposed so tests can pin the ordering (axe before layout). */
+/**
+ * Secrets from sessions that were refreshed during the scan, so they can be scrubbed from the output. Best effort: reading a
+ * heavy page's session state can be slow, and by this point every check has finished, so a slow or failing read must never
+ * discard the finished scan. It only means that context's refreshed values are not added to the scrub list.
+ */
+async function refreshedSessionSecrets(contexts, timeoutMs = 10_000) {
+    const out = [];
+    for (const context of contexts) {
+        const state = await (0, async_1.withTimeout)(context.storageState(), timeoutMs).catch(() => undefined);
+        out.push(...(0, auth_1.authSecrets)(undefined, [state]));
+    }
+    return out;
+}
 const pageCheckOrder = () => PAGE_CHECKS.map((c) => c.name);
 exports.pageCheckOrder = pageCheckOrder;
 /** Run once for the whole origin. */
@@ -376,8 +390,7 @@ async function scan(opts, secrets, signal) {
         const site = await runChecks(SITE_CHECKS, makeContext(crawlOrigin, allVisits, opts.targetUrl));
         found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
         // Sessions can be refreshed during the scan.
-        for (const context of contexts)
-            secrets.push(...(0, auth_1.authSecrets)(undefined, [await (0, async_1.withTimeout)(context.storageState(), 10_000)]));
+        secrets.push(...(await refreshedSessionSecrets(contexts)));
         // Allowlist first, so ignoring one route does not hide the same issue on another.
         const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
         return { targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets))), ignoredCount: ignored, durationMs: Date.now() - started };

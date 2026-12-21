@@ -34,7 +34,7 @@ export const FEATURES: string[] = [
   'feature:report-markdown', 'feature:report-html', 'feature:report-pdf', 'feature:report-json', 'feature:webhooks',
   'feature:cli', 'feature:cli-output', 'feature:cli-html', 'feature:cli-pdf', 'feature:cli-help', 'feature:cli-validation', 'feature:cli-headers', 'feature:cli-basic-auth',
   'feature:exit-code', 'feature:fail-on', 'feature:config-allowlist',
-  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json',
+  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json', 'feature:session-state-timeout',
 ];
 
 /** IDs that need something a local harness cannot provide. Each is still unit-tested in `npm test`. */

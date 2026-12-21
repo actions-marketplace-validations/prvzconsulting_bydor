@@ -9,7 +9,7 @@ import { checkCors } from '../src/checks/cors';
 import { checkHeaders } from '../src/checks/headers';
 import { redactText, scanText, sensitiveQueryParams } from '../src/checks/secrets';
 import { crawlableLink, routeKey } from '../src/crawler';
-import { runScan } from '../src/scanner';
+import { refreshedSessionSecrets, runScan } from '../src/scanner';
 import type { CapturedResponse, ScanContext, ScanResult } from '../src/types';
 import { mapPool } from '../src/utils/async';
 import { createProber } from '../src/utils/probe';
@@ -295,4 +295,15 @@ test('F5: tokens are only benign on anonymous guest or search routes', () => {
   assert.deepEqual(sensitiveFields(body, { anonymous: true, path: '/api/users' }), ['access_token', 'apiKey', 'password']);
   assert.deepEqual(sensitiveFields(body, { anonymous: false, path: '/api/auth/session' }), ['apiKey', 'password']);
   assert.deepEqual(sensitiveFields({ client_secret: 'pi_123_secret_abc' }, { anonymous: true }), []);
+});
+
+test('a slow or failing session-state read at the end never fails a finished scan', async () => {
+  const slow = { storageState: () => new Promise<never>(() => { /* never settles */ }) };
+  const broken = { storageState: () => Promise.reject(new Error('context closed')) };
+  const good = { storageState: async () => ({ cookies: [{ name: 'sid', value: 'a-long-session-value', domain: 'a.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const }], origins: [] }) };
+  const started = Date.now();
+  const secrets = await refreshedSessionSecrets([slow, broken, good], 50);
+  assert.ok(Date.now() - started < 2_000, 'it gave up on the stalled read quickly');
+  assert.ok(secrets.includes('a-long-session-value'), 'the readable context still contributes its secrets');
+  assert.deepEqual(await refreshedSessionSecrets([slow], 20), [], 'a stalled read alone yields nothing and does not throw');
 });
