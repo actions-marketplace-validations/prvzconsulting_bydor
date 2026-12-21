@@ -93,6 +93,7 @@ export const MUTANTS: Mutant[] = [
   M('ai', 'generic-path-without-shape', 'src/checks/ai-hygiene.ts', 'GENERIC_PATHS.test(pathOf(r.url)) && (aiShape(r.requestBody) || aiShape(r.body) || (sse && /POST|GET/.test(r.method)))', 'GENERIC_PATHS.test(pathOf(r.url))', ['hardened'], 'any /api/chat path counts as an LLM'),
   M('ai', 'gemini-key-without-gemini', 'src/checks/ai-hygiene.ts', 'if (geminiContext) {', 'if (true) {', ['gemini-bundle'], 'a Firebase key is called a Gemini key'),
   M('ai', 'pending-wait-skipped', 'src/checks/ai-hygiene.ts', 'while (pending() > 0 && Date.now() - started < timeoutMs)', 'while (false)', ['late-answer'], 'a late AI answer is not waited for'),
+  M('core', 'session-state-timeout-fatal', 'src/scanner.ts', 'withTimeout(context.storageState(), timeoutMs).catch(() => undefined)', 'withTimeout(context.storageState(), timeoutMs)', ['session-state'], 'a slow session-state read at the end throws away a finished scan'),
   M('ai', 'unsettled-never-reported', 'src/checks/ai-hygiene.ts', 'visits.filter((v) => v.ai && !v.ai.settled)', 'visits.filter(() => false)', ['stalled'], 'an AI request that never answered passes quietly'),
   M('ai', 'always-detected', 'src/checks/ai-hygiene.ts', 'if (!forced && !signals.size) {', 'if (false) {', ['dormant-and-forced'], 'every page is treated as using AI'),
   M('ai', 'groq-rule-broken', 'src/checks/secrets.ts', 'gsk_[A-Za-z0-9]{52}', 'gsk_[A-Za-z0-9]{53}', ['provider-key-rules'], 'Groq keys are no longer found'),

@@ -26,7 +26,7 @@ import { generateCertificateHtml } from '../../src/pdf-reporter';
 import { generateHtmlReport } from '../../src/html-reporter';
 import { renderMarkdown, MARKER } from '../../src/reporter';
 import { buildJsonPayload, buildSlackPayload, buildTeamsPayload } from '../../src/webhook-reporter';
-import { runScan } from '../../src/scanner';
+import { refreshedSessionSecrets, runScan } from '../../src/scanner';
 import type { ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
 import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
@@ -321,6 +321,20 @@ const scenarios: Scenario[] = [
         '/reset': (q) => { q.socket.destroy(); },
       }, '/', { maxPages: 3 })).result;
       r.has(crawl, 'layout/page-unreachable', 'warning', '(a linked page whose connection is reset)');
+    },
+  },
+  {
+    name: 'session-state',
+    describe: 'a slow or failing session-state read at the very end does not discard a finished scan',
+    async run(r) {
+      const slow = { storageState: () => new Promise<never>(() => undefined) };
+      const broken = { storageState: () => Promise.reject(new Error('context closed')) };
+      const good = { storageState: async () => ({ cookies: [{ name: 'sid', value: 'a-long-session-value', domain: 'a.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const }], origins: [] }) };
+      const t0 = Date.now();
+      const secrets = await refreshedSessionSecrets([slow, broken, good], 50).then((v) => v, (e: Error) => e);
+      r.check('a stalled read and a failing read are skipped, not thrown', Array.isArray(secrets), String(secrets), ['feature:session-state-timeout']);
+      r.check('the readable session still contributes its secrets for scrubbing', Array.isArray(secrets) && secrets.includes('a-long-session-value'), String(secrets), ['feature:session-state-timeout']);
+      r.check('it gives up on the stalled read within the limit', Date.now() - t0 < 2_000, `${Date.now() - t0}ms`, ['feature:session-state-timeout']);
     },
   },
   {
