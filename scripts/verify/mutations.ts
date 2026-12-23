@@ -101,7 +101,8 @@ export const MUTANTS: Mutant[] = [
 
   // ── Web-UI contract, fast mode, SSRF guard ──────────────────────────────────────────────────────
   M('core', 'ssrf-loopback-allowed', 'src/utils/network-guard.ts', 'a === 0 || a === 10 || a === 127 ||', 'a === 0 || a === 10 ||', ['web-ui-contract'], 'a loopback target passes the SSRF guard'),
-  M('core', 'ssrf-browser-guard-off', 'src/utils/network-guard.ts', 'if (await ok) return void route.fallback();', 'return void route.fallback();', ['web-ui-contract'], 'the browser may reach a private address the page links to'),
+  M('core', 'ssrf-connections-unchecked', 'src/utils/network-guard.ts', 'if (!addrs.length || addrs.some(isPrivateAddress)) {', 'if (!addrs.length) {', ['web-ui-contract'], 'the browser may reach a private address the page links or redirects to'),
+  M('core', 'ssrf-browser-not-proxied', 'src/scanner.ts', 'proxy: guard && { server: guard.server },', '', ['web-ui-contract'], 'a guarded scan lets the browser connect directly'),
   M('core', 'fast-mode-scans-mobile', 'src/scanner.ts', 'opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS', 'VIEWPORTS', ['web-ui-contract'], 'fast mode still scans the mobile viewport'),
   M('core', 'guidance-lost', 'src/guidance.ts', '[/^headers\\/csp-missing$/,', '[/^headers\\/csp-missingX$/,', ['web-ui-contract'], 'a finding has no specific guidance'),
   M('core', 'verdict-always-pass', 'src/api.ts', "const verdict = counts.critical ? 'fail' : counts.warning ? 'attention' : 'pass';", "const verdict = 'pass';", ['web-ui-contract'], 'a site with critical findings gets the verdict pass'),

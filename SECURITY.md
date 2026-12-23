@@ -20,7 +20,7 @@ Bydor is designed to be read-only: GET requests plus one fixed GraphQL-introspec
 
 ## Known limits (not vulnerabilities)
 
-- `--block-private-networks` cannot stop DNS rebinding. Run scans of untrusted URLs on a host with no route to internal networks.
+- `--block-private-networks` is an application-level guard. For scans of untrusted URLs, also use a host with no route to internal networks.
 - Findings are evidence for a human to review, not a legal or compliance certification.
 
 ## Using Bydor safely

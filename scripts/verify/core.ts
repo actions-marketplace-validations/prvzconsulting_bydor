@@ -9,12 +9,14 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as http from 'node:http';
 import type { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { checkCors } from '../../src/checks/cors';
 import { chromium } from 'playwright';
 import { runScan as runScanApi, scanFailureReport } from '../../src/api';
 import { hasSpecificGuidance } from '../../src/guidance';
-import { installNetworkGuard } from '../../src/utils/network-guard';
+import { startNetworkGuard, type GuardOptions } from '../../src/utils/network-guard';
 import { checkDomSecurity } from '../../src/checks/dom-security';
 import { checkHeaders } from '../../src/checks/headers';
 import { checkLayout } from '../../src/checks/layout';
@@ -403,19 +405,46 @@ const scenarios: Scenario[] = [
       );
       r.match('a failed scan can still be shown as a report', scanFailureReport('https://x.example/', 'timed out').plainSummary, /serious problem/);
 
-      // The browser itself cannot be steered to a private address by the page (a redirect or a sub-request).
-      const target = await serve((_req, res) => { res.writeHead(200); res.end('internal'); });
+      // Nothing the page does (redirect, sub-request, WebSocket) may reach a private address.
+      // "public.test" passes the check as a public address and is then dialled on loopback, where the fixtures listen.
+      const inside: string[] = [];
+      const target = http.createServer((req, res) => { inside.push(req.url ?? ''); res.writeHead(200, { 'access-control-allow-origin': '*' }); res.end('internal'); });
+      target.on('upgrade', (req, socket) => { inside.push(`websocket ${req.url}`); socket.destroy(); });
+      await new Promise<void>((done) => target.listen(0, '127.0.0.1', done));
+      const port = (target.address() as AddressInfo).port;
+      const site = await serve((req, res) => {
+        const path = req.url ?? '/';
+        if (path.startsWith('/r/')) { res.writeHead(302, { location: `http://127.0.0.1:${port}/${path.slice(3)}` }); return void res.end(); }
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end(`<!doctype html><title>t</title><h1>hi</h1><script>
+          fetch('http://127.0.0.1:${port}/direct').catch(() => {}); fetch('/r/sub-fetch').catch(() => {}); new Image().src = '/r/sub-image';
+          fetch('http://internal.test:${port}/named').catch(() => {}); new WebSocket('ws://127.0.0.1:${port}/socket');
+        </script>`);
+      });
+      const base = `http://public.test:${new URL(site.origin).port}`;
+      const fake: GuardOptions = {
+        resolve: async (host) => (host === 'internal.test' ? ['10.0.0.8'] : ['93.184.216.34']),
+        dial: (address) => (address === '93.184.216.34' ? '127.0.0.1' : address),
+      };
+      const guard = await startNetworkGuard(fake);
       const browser = await chromium.launch({ headless: true });
       try {
-        const context = await browser.newContext();
-        const guard = await installNetworkGuard(context, async (host) => (host === 'internal.test' ? ['10.0.0.8'] : ['93.184.216.34']));
+        const context = await browser.newContext({ proxy: { server: guard.server } });
         const p = await context.newPage();
-        const port = new URL(target.origin).port;
-        const outcome = await p.goto(`http://internal.test:${port}/`, { timeout: 8_000 }).then(() => 'loaded', (e) => String(e.message));
-        r.match('the browser is stopped from loading a name that resolves to a private address', outcome, /ERR_BLOCKED_BY_CLIENT/, ['feature:ssrf-guard']);
-        r.equal('and the private server received nothing', target.hits.length, 0);
-        r.check('the blocked host is recorded', guard.blocked.includes('internal.test'), guard.blocked.join(','));
-      } finally { await browser.close(); await target.close(); }
+        const opened = await p.goto(`${base}/`, { timeout: 8_000 }).then((res) => res?.status(), (e) => String(e.message));
+        r.equal('a public page still loads through the guard', opened, 200, ['feature:ssrf-guard']);
+        await p.waitForTimeout(1_500);
+        const redirected = await p.goto(`${base}/r/navigation`, { timeout: 8_000 }).then(() => 'loaded', () => 'refused');
+        r.equal('a redirect to a private address is refused', redirected, 'refused', ['feature:ssrf-guard']);
+        r.check('the private server received nothing: no direct, redirected or WebSocket request', inside.length === 0, inside.join(', '), ['feature:ssrf-guard']);
+        r.check('the blocked hosts are recorded', guard.blocked.includes('127.0.0.1') && guard.blocked.includes('internal.test'), guard.blocked.join(','));
+      } finally { await browser.close(); await guard.close(); }
+
+      try {
+        const scanned = await runScan({ targetUrl: `${base}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: true, blockPrivateNetworks: true, networkGuard: fake });
+        r.check('a whole guarded scan of a public site completes', scanned.pages.length === 1 && scanned.findings.some((f) => f.id === 'headers/csp-missing'), scanned.findings.map((f) => f.id).join(','), ['feature:ssrf-guard']);
+        r.check('and still reaches nothing private', inside.length === 0, inside.join(', '), ['feature:ssrf-guard']);
+      } finally { await site.close(); target.closeAllConnections(); target.close(); }
     },
   },
   {

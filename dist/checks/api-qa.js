@@ -152,7 +152,7 @@ function parseSpec(doc) {
     return spec;
 }
 /** Loads --openapi from a file or URL. Failure is fatal: a gate that was asked for must not be skipped. */
-async function loadSpec(source, origin, sameOriginHeaders, probe) {
+async function loadSpec(source, origin, sameOriginHeaders, probe, send = fetch) {
     const shown = (0, secrets_1.redactUrl)(source);
     let text;
     try {
@@ -168,7 +168,7 @@ async function loadSpec(source, origin, sameOriginHeaders, probe) {
         else if (/^https?:\/\//i.test(source)) {
             // Credentials are only sent when the document is served by the target itself.
             const headers = new URL(source).origin === origin ? sameOriginHeaders : undefined;
-            const res = await fetch(source, { headers, redirect: headers ? 'manual' : 'follow', signal: AbortSignal.timeout(15_000) });
+            const res = await send(source, { headers, redirect: headers ? 'manual' : 'follow', signal: AbortSignal.timeout(15_000) });
             if (!res.ok)
                 throw new Error(`HTTP ${res.status}`);
             text = await res.text();
