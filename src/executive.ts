@@ -7,6 +7,7 @@ import { guidanceFor } from './guidance';
 import { evaluate } from './reporter';
 import { wordingFor, type Area } from './executive-wording';
 import type { FailOn, Finding, ScanResult, Severity } from './types';
+import { problemTitle } from './utils/titles';
 
 export type Screen = 'desktop' | 'mobile';
 /** found: seen there. clear: looked and did not see it. unchecked: this check did not look there. */
@@ -63,17 +64,46 @@ function screensOf(f: Finding): Screen[] {
   return f.category === 'a11y' ? ['desktop'] : ['desktop', 'mobile'];
 }
 
+/** Findings that differ only by a count, as separate page scans can leave them, are one issue listing every page. */
+function oneEachProblem(findings: Finding[]): Finding[] {
+  const by = new Map<string, Finding>();
+  for (const f of findings) {
+    const key = JSON.stringify([f.id, f.severity, problemTitle(f.title)]);
+    const seen = by.get(key);
+    if (!seen) by.set(key, f);
+    else by.set(key, { ...seen, title: seen.title === f.title ? f.title : problemTitle(f.title), routes: [...new Set([...(seen.routes ?? []), ...(f.routes ?? [])])] });
+  }
+  return [...by.values()];
+}
+
+/** The first element an accessibility finding lists, and what it says to change. */
+function firstElement(f: Finding): { element: string; fix: string } | undefined {
+  if (f.id !== 'a11y/wcag-violation') return undefined;
+  const one = /^• (.+)\. Fix: (.+)$/m.exec(f.detail);
+  if (one) return { element: one[1], fix: one[2] };
+  // Combined from several pages, the fix is written once above the elements it serves.
+  const grouped = /^Fix 1: (.+)\n• (.+)\.$/m.exec(f.detail);
+  return grouped ? { element: grouped[2], fix: grouped[1] } : undefined;
+}
+
 function evidenceLine(f: Finding): string {
-  const line = f.detail.split('\n').map((l) => l.trim()).find((l) => l && !/^(Found on|Fix \d+:|Guidance:)/.test(l)) ?? f.title;
+  const line = firstElement(f)?.element ?? f.detail.split('\n').map((l) => l.trim()).find((l) => l && !/^(Found on|Fix \d+:|Guidance:)/.test(l)) ?? f.title;
   const text = line.replace(/^• /, '').replace(/\. Guidance: \S+$/, '');
   return `${f.id}  ${text.length > 130 ? `${text.slice(0, 129)}…` : text}`;
+}
+
+/** For an accessibility rule with no wording of its own: the change for the element the evidence line names. */
+function elementStep(f: Finding): string | undefined {
+  const first = firstElement(f);
+  if (!first) return undefined;
+  return first.fix.startsWith('Follow the guidance') ? 'Ask a developer to fix the element named above; the technical report links to guidance.' : first.fix;
 }
 
 export function buildExecutive(result: ScanResult, options: { failOn?: FailOn; runBy?: string; scannedAt?: Date } = {}): ExecutiveSummary {
   const failOn = options.failOn ?? 'critical';
   const screens: Screen[] = result.screens ?? ['desktop', 'mobile'];
   const pages = result.pages.map((p) => pathOf(p, result.targetUrl));
-  const open = result.findings.filter((f) => f.severity !== 'pass').sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+  const open = oneEachProblem(result.findings.filter((f) => f.severity !== 'pass')).sort((a, b) => RANK[a.severity] - RANK[b.severity]);
   // Like the certificate: nothing with a critical finding is reported as passed, whatever the CI threshold is.
   const blocks = (f: Finding) => f.severity === 'critical' || (failOn === 'warning' && f.severity === 'warning' && evaluate([f], failOn).failed);
 
@@ -97,7 +127,7 @@ export function buildExecutive(result: ScanResult, options: { failOn?: FailOn; r
       status: blocks(f) ? 'BLOCKS' : unsure ? 'TO CHECK' : f.severity === 'info' ? 'OPTIONAL' : 'TO FIX',
       title: words.title,
       impact: words.impact ?? guide.plainSummary,
-      nextStep: words.next ?? guide.howToFix[0] ?? f.remediation,
+      nextStep: words.next ?? elementStep(f) ?? guide.howToFix[0] ?? f.remediation,
       owner: words.owner,
       findingIds: [f.id],
       evidence: evidenceLine(f),

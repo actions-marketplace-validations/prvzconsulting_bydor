@@ -57,6 +57,21 @@ const BY_RULE = {
     label: ['A form field has no label', 'Some people cannot tell what to type into it.', 'Add a visible label to the field.'],
     'document-title': ['A page has no title', 'People cannot tell tabs apart, and search results read badly.', 'Add a title to the page.'],
     'html-has-lang': ['The page does not say which language it is in', 'Screen readers may pronounce it wrongly.', 'Set the page language.'],
+    list: ['A list is built wrongly', 'Screen readers may not announce it as a list.', 'Put only list items directly inside lists.'],
+    listitem: ['A list item sits outside any list', 'Screen readers may not announce it as part of a list.', 'Wrap list items in a list.'],
+    'select-name': ['A drop-down has no label', 'Some people cannot tell what it is for.', 'Add a visible label to the drop-down.'],
+    'frame-title': ['An embedded frame has no name', 'Screen reader users cannot tell what is inside it.', 'Give each frame a title.'],
+    'meta-viewport': ['Visitors are stopped from zooming in', 'People with weak eyesight cannot enlarge the text.', 'Allow pinch zoom.'],
+    'nested-interactive': ['One control is placed inside another', 'Keyboard and screen reader users may not reach the inner one.', 'Separate the two controls.'],
+    'scrollable-region-focusable': ['A scrolling box cannot be reached by keyboard', 'Keyboard users cannot read all of it.', 'Make the box focusable.'],
+    'aria-hidden-focus': ['A hidden part can still be reached by keyboard', 'Screen reader users land on something that is not announced.', 'Take hidden controls out of the keyboard order.'],
+    'aria-required-children': ['A menu or list is missing its parts', 'Screen readers may describe it wrongly.', 'Ask a developer to add the parts its role requires.'],
+    'aria-required-parent': ['A menu or list item is outside its container', 'Screen readers may describe it wrongly.', 'Ask a developer to place it inside the right container.'],
+    'aria-allowed-attr': ['A screen reader setting is used where it does not apply', 'Screen readers may describe the control wrongly.', 'Ask a developer to remove the setting.'],
+    'aria-prohibited-attr': ['A screen reader setting is used where it is not allowed', 'Screen readers may ignore the name given.', 'Ask a developer to move the name to a suitable element.'],
+    'aria-valid-attr-value': ['A screen reader setting has a wrong value', 'Screen readers may describe the control wrongly.', 'Ask a developer to correct the value.'],
+    'link-in-text-block': ['Links are hard to tell from ordinary text', 'People who cannot see the colour difference miss them.', 'Underline links within text.', 'Web designer'],
+    'target-size': ['Some buttons or links are too small to tap', 'People with limited movement may hit the wrong one.', 'Make them larger or space them apart.', 'Web designer'],
 };
 function wordingFor(f) {
     const rule = f.id === 'a11y/wcag-violation' ? /rule `([^`]+)`/i.exec(f.detail)?.[1] : undefined;
@@ -71,5 +86,7 @@ function wordingFor(f) {
     const [title, impact, next, owner] = entry ?? [f.title.replace(/^WCAG: /, '')];
     // Several old components each get their own line, so the line has to say which one it is.
     const named = f.id === 'dom/vulnerable-library' ? f.title : title;
-    return { ...base, title: `${named}${phone}`, impact, next, owner: owner ?? base.owner };
+    // Several cookies each get their own line too.
+    const cookie = f.id === 'headers/cookie-flags' ? /^Cookie `([^`]+)` is missing/.exec(f.title)?.[1] : undefined;
+    return { ...base, title: `${cookie ? `Cookie “${cookie}” is missing a safety setting` : named}${phone}`, impact, next, owner: owner ?? base.owner };
 }

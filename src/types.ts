@@ -137,7 +137,7 @@ export interface Visit {
   mainSetCookies: string[];
   resources: CapturedResponse[];
   requests: CapturedRequest[];
-  consoleMessages: { type: string; text: string }[];
+  consoleMessages: { type: string; text: string; fromBrowser?: boolean }[];
   /** Script-readable (non-HttpOnly) cookies present after load; used to spot cookie dumps. */
   cookies: { name: string; value: string }[];
   consoleErrors: string[];

@@ -10,6 +10,7 @@ exports.buildExecutive = buildExecutive;
 const guidance_1 = require("./guidance");
 const reporter_1 = require("./reporter");
 const executive_wording_1 = require("./executive-wording");
+const titles_1 = require("./utils/titles");
 /** Checks that look only at the first page or the site as a whole, so silence about other pages means nothing. */
 const ENTRY_ONLY = /^(headers\/(csp|hsts|xfo|xcto|referrer|cookie|exposed-(env|git|swagger|openapi))|cors\/|api\/(graphql|spec|unauth|sensitive)|layout\/(main-status|broken-link|page-unreachable))/;
 /** Checks that apply only to some kinds of page, so other pages are not called clear. */
@@ -36,16 +37,47 @@ function screensOf(f) {
     // axe runs on the desktop page only; everything else is about the page or the server, whatever the screen.
     return f.category === 'a11y' ? ['desktop'] : ['desktop', 'mobile'];
 }
+/** Findings that differ only by a count, as separate page scans can leave them, are one issue listing every page. */
+function oneEachProblem(findings) {
+    const by = new Map();
+    for (const f of findings) {
+        const key = JSON.stringify([f.id, f.severity, (0, titles_1.problemTitle)(f.title)]);
+        const seen = by.get(key);
+        if (!seen)
+            by.set(key, f);
+        else
+            by.set(key, { ...seen, title: seen.title === f.title ? f.title : (0, titles_1.problemTitle)(f.title), routes: [...new Set([...(seen.routes ?? []), ...(f.routes ?? [])])] });
+    }
+    return [...by.values()];
+}
+/** The first element an accessibility finding lists, and what it says to change. */
+function firstElement(f) {
+    if (f.id !== 'a11y/wcag-violation')
+        return undefined;
+    const one = /^• (.+)\. Fix: (.+)$/m.exec(f.detail);
+    if (one)
+        return { element: one[1], fix: one[2] };
+    // Combined from several pages, the fix is written once above the elements it serves.
+    const grouped = /^Fix 1: (.+)\n• (.+)\.$/m.exec(f.detail);
+    return grouped ? { element: grouped[2], fix: grouped[1] } : undefined;
+}
 function evidenceLine(f) {
-    const line = f.detail.split('\n').map((l) => l.trim()).find((l) => l && !/^(Found on|Fix \d+:|Guidance:)/.test(l)) ?? f.title;
+    const line = firstElement(f)?.element ?? f.detail.split('\n').map((l) => l.trim()).find((l) => l && !/^(Found on|Fix \d+:|Guidance:)/.test(l)) ?? f.title;
     const text = line.replace(/^• /, '').replace(/\. Guidance: \S+$/, '');
     return `${f.id}  ${text.length > 130 ? `${text.slice(0, 129)}…` : text}`;
+}
+/** For an accessibility rule with no wording of its own: the change for the element the evidence line names. */
+function elementStep(f) {
+    const first = firstElement(f);
+    if (!first)
+        return undefined;
+    return first.fix.startsWith('Follow the guidance') ? 'Ask a developer to fix the element named above; the technical report links to guidance.' : first.fix;
 }
 function buildExecutive(result, options = {}) {
     const failOn = options.failOn ?? 'critical';
     const screens = result.screens ?? ['desktop', 'mobile'];
     const pages = result.pages.map((p) => (0, exports.pathOf)(p, result.targetUrl));
-    const open = result.findings.filter((f) => f.severity !== 'pass').sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+    const open = oneEachProblem(result.findings.filter((f) => f.severity !== 'pass')).sort((a, b) => RANK[a.severity] - RANK[b.severity]);
     // Like the certificate: nothing with a critical finding is reported as passed, whatever the CI threshold is.
     const blocks = (f) => f.severity === 'critical' || (failOn === 'warning' && f.severity === 'warning' && (0, reporter_1.evaluate)([f], failOn).failed);
     const issues = open.map((f) => {
@@ -72,7 +104,7 @@ function buildExecutive(result, options = {}) {
             status: blocks(f) ? 'BLOCKS' : unsure ? 'TO CHECK' : f.severity === 'info' ? 'OPTIONAL' : 'TO FIX',
             title: words.title,
             impact: words.impact ?? guide.plainSummary,
-            nextStep: words.next ?? guide.howToFix[0] ?? f.remediation,
+            nextStep: words.next ?? elementStep(f) ?? guide.howToFix[0] ?? f.remediation,
             owner: words.owner,
             findingIds: [f.id],
             evidence: evidenceLine(f),

@@ -281,6 +281,9 @@ const checkSecrets = async (ctx) => {
     const logged = new Set();
     for (const v of ctx.visits)
         for (const m of v.consoleMessages) {
+            // The browser's own notices (a blocked request, say) quote addresses; the site did not write them.
+            if (m.fromBrowser)
+                continue;
             const hit = scanConsoleMessage(m.text, v.cookies);
             // Redacted previews are identical for per-load values such as random tokens, so this de-duplicates them.
             if (hit)

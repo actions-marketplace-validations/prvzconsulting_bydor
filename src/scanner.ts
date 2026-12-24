@@ -1,5 +1,6 @@
 import { chromium, type BrowserContext, type Page, type Request } from 'playwright';
 import { COMPLIANCE_MODULES, type BydorConfig, type CapturedRequest, type CapturedResponse, type Check, type ComplianceModule, type ComplianceSelection, type Finding, type Framework, type ScanContext, type ScanResult, type Visit } from './types';
+import { problemTitle } from './utils/titles';
 import { applyConfig } from './config';
 import { authSecrets, hasVisiblePasswordField, loadStorageState, performLogin, scrub, type AuthOptions, type StorageState } from './auth';
 import { extractLinks, Frontier, sameSite } from './crawler';
@@ -242,13 +243,15 @@ export function mergeFindings(findings: Finding[], pages = 1): Finding[] {
   if (pages > 1) findings = findings.map(withoutOwnAddress);
   const groups = new Map<string, Finding[]>();
   for (const f of findings) {
-    const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, f.title]);
+    const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, problemTitle(f.title)]);
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
   return mergeViewports([...groups.values()].map((group) => {
     const [first] = group;
     const merged: Finding = { ...first, routes: unique(group.flatMap((f) => f.routes ?? [])) };
     if (first.severity === 'pass') return merged;
+    // Pages with different counts share one finding, so its title cannot quote any one of them.
+    if (group.some((f) => f.title !== first.title)) merged.title = problemTitle(first.title);
     const byElement = axeDetail(group, pages);
     if (byElement) {
       merged.detail = byElement;
@@ -297,7 +300,7 @@ async function loadVisit(openPage: () => Promise<Page>, vp: (typeof VIEWPORTS)[n
     if (entry) entry.failure = req.failure()?.errorText ?? 'request failed';
   });
   page.on('console', (m) => {
-    if (visit.consoleMessages.length < 500) visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000) });
+    if (visit.consoleMessages.length < 500) visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000), ...(m.args().length ? {} : { fromBrowser: true }) });
     if (m.type() === 'error' && !/^Failed to load resource/i.test(m.text())) {
       visit.consoleErrors.push(m.text().slice(0, 300));
     }

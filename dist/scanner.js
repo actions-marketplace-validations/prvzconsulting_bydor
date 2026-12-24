@@ -6,6 +6,7 @@ exports.mergeFindings = mergeFindings;
 exports.runScan = runScan;
 const playwright_1 = require("playwright");
 const types_1 = require("./types");
+const titles_1 = require("./utils/titles");
 const config_1 = require("./config");
 const auth_1 = require("./auth");
 const crawler_1 = require("./crawler");
@@ -226,7 +227,7 @@ function mergeFindings(findings, pages = 1) {
         findings = findings.map(withoutOwnAddress);
     const groups = new Map();
     for (const f of findings) {
-        const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, f.title]);
+        const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, (0, titles_1.problemTitle)(f.title)]);
         groups.set(key, [...(groups.get(key) ?? []), f]);
     }
     return mergeViewports([...groups.values()].map((group) => {
@@ -234,6 +235,9 @@ function mergeFindings(findings, pages = 1) {
         const merged = { ...first, routes: unique(group.flatMap((f) => f.routes ?? [])) };
         if (first.severity === 'pass')
             return merged;
+        // Pages with different counts share one finding, so its title cannot quote any one of them.
+        if (group.some((f) => f.title !== first.title))
+            merged.title = (0, titles_1.problemTitle)(first.title);
         const byElement = axeDetail(group, pages);
         if (byElement) {
             merged.detail = byElement;
@@ -285,7 +289,7 @@ async function loadVisit(openPage, vp, url, targetUrl, isEntry, idleMs = 8_000) 
     });
     page.on('console', (m) => {
         if (visit.consoleMessages.length < 500)
-            visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000) });
+            visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000), ...(m.args().length ? {} : { fromBrowser: true }) });
         if (m.type() === 'error' && !/^Failed to load resource/i.test(m.text())) {
             visit.consoleErrors.push(m.text().slice(0, 300));
         }
