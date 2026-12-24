@@ -12,7 +12,7 @@ export const CATEGORIES = {
   layout: { group: 'QA', label: 'Layout & runtime', summary: 'Layout/Runtime' },
   pci: { group: 'Compliance', label: 'PCI-DSS checkout hygiene', summary: 'PCI-DSS' },
   hipaa: { group: 'Compliance', label: 'HIPAA portal hygiene', summary: 'HIPAA' },
-  gdpr: { group: 'Compliance', label: 'GDPR pre-consent hygiene', summary: 'GDPR' },
+  gdpr: { group: 'Compliance', label: 'GDPR & US opt-out hygiene', summary: 'GDPR' },
   a11y: { group: 'Compliance', label: 'WCAG 2.1/2.2 accessibility', summary: 'WCAG' },
   fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
   salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },
@@ -40,7 +40,7 @@ export interface AiState {
   waitedMs: number;
   /** Storage entries that hold a provider-shaped key or token: where and what kind, never the value. */
   storage?: { store: 'localStorage' | 'sessionStorage'; name: string; kind: string }[];
-  /** First-party containers that show AI output and already contain script, handlers or javascript: links. */
+  /** First-party containers that show AI output and already contain script, onerror/onload handlers or javascript: links. */
   unsafeContainers?: number;
 }
 
@@ -146,6 +146,8 @@ export interface Visit {
   ui5?: Ui5State;
   salesforce?: SalesforceState;
   ai?: AiState;
+  /** Ad and analytics trackers seen when the entry page was loaded again with Global Privacy Control. Absent: not tried. */
+  gpcTrackers?: string[];
   /** WebSocket URLs the page opened. */
   webSockets?: string[];
 }

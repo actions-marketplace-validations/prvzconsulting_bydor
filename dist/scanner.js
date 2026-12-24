@@ -14,6 +14,7 @@ const headers_1 = require("./checks/headers");
 const cors_1 = require("./checks/cors");
 const api_qa_1 = require("./checks/api-qa");
 const dom_security_1 = require("./checks/dom-security");
+const exposure_1 = require("./checks/exposure");
 const layout_1 = require("./checks/layout");
 const hipaa_hygiene_1 = require("./checks/hipaa-hygiene");
 const payment_hygiene_1 = require("./checks/payment-hygiene");
@@ -42,6 +43,9 @@ const BODY_TYPES = new Set(['document', 'script', 'xhr', 'fetch']);
 const PAGE_CHECKS = [
     { name: 'secrets', category: 'secrets', run: secrets_1.checkSecrets },
     { name: 'dom-security', category: 'dom', run: dom_security_1.checkDomSecurity },
+    { name: 'source-maps', category: 'headers', run: exposure_1.checkSourceMaps },
+    { name: 'libraries', category: 'dom', run: exposure_1.checkLibraries },
+    { name: 'page-data', category: 'headers', run: exposure_1.checkPageData },
     // Before layout, which scrolls the page and switches lazy images to eager.
     { name: 'payment-hygiene', category: 'pci', run: payment_hygiene_1.checkPaymentHygiene, module: 'pci' },
     { name: 'hipaa-hygiene', category: 'hipaa', run: hipaa_hygiene_1.checkHipaaHygiene, module: 'hipaa' },
@@ -291,6 +295,24 @@ async function scan(opts, secrets, signal) {
             return page;
         };
         const contexts = [];
+        const trackersIn = (visit) => privacy_a11y_1.AD_TRACKERS.filter((t) => visit.requests.some((r) => t.match(r.url))).map((t) => t.name);
+        const loadWithGpc = async (url) => {
+            const context = await browser.newContext({
+                viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height },
+                httpCredentials: opts.basicAuth ? { ...opts.basicAuth, origin, send: 'always' } : undefined,
+                serviceWorkers: 'block',
+                acceptDownloads: false,
+                extraHTTPHeaders: { 'sec-gpc': '1' },
+                proxy: guard && { server: guard.server },
+            });
+            try {
+                await context.addInitScript('window.__name = window.__name || ((f) => f); Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, configurable: true });');
+                return trackersIn(await loadVisit(openPage(context), VIEWPORTS[0], url, opts.targetUrl, true, idleMs));
+            }
+            finally {
+                await (0, async_1.withTimeout)(context.close(), 5_000).catch(() => { });
+            }
+        };
         for (const vp of opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS) {
             const context = await browser.newContext({
                 viewport: { width: vp.width, height: vp.height },
@@ -352,6 +374,12 @@ async function scan(opts, secrets, signal) {
                 }
                 if (contexts[1])
                     visits.push(await loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs));
+                // US opt-out signal: if the entry page loaded trackers, load it once more as a fresh visitor who sends Global Privacy
+                // Control, and record what still runs. A failed second load only means there is nothing to report about it.
+                if (isEntry && !opts.auth && selection.modules.includes('gdpr') && trackersIn(desktop).length) {
+                    log('Repeating the first page with the Global Privacy Control signal');
+                    desktop.gpcTrackers = await loadWithGpc(url).catch(() => undefined);
+                }
                 // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
                 for (const v of visits) {
                     await (0, fiori_hygiene_1.prepareUi5)(v, framework, stallMs);

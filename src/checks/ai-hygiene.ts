@@ -140,7 +140,8 @@ function readAiPage(): PageReads {
     } catch { /* storage blocked */ }
   }
   const containers = Array.from(document.querySelectorAll('[class*="message" i],[class*="chat" i],[class*="assistant" i],[class*="completion" i],[class*="response" i],[data-role="assistant" i],[role="log"]')).slice(0, 200);
-  const unsafe = containers.filter((e) => !!e.querySelector('script,[onerror],[onclick],[onload],[onmouseover],a[href^="javascript:" i],iframe[srcdoc]')).length;
+  // onclick and onmouseover are left out: a chat widget's own buttons and menus use them.
+  const unsafe = containers.filter((e) => !!e.querySelector('script,[onerror],[onload],a[href^="javascript:" i],iframe[srcdoc]')).length;
   return { storage, unsafe };
 }
 
@@ -372,7 +373,7 @@ export const checkAiHygiene: Check = async (ctx) => {
   const live = Math.max(0, ...visits.map((v) => v.ai?.unsafeContainers ?? 0));
   if (live || sinks) {
     add('unsafe-html-render', live ? 'critical' : 'warning', 'AI output is rendered as raw HTML',
-      `${live ? `${live} chat or response container${live === 1 ? '' : 's'} on the page already contain script, event handlers or javascript: links. ` : ''}${sinks ? `First-party code writes model output into the page with innerHTML-style calls in ${sinks} place${sinks === 1 ? '' : 's'} with no sanitiser nearby. ` : ''}A model can be steered, by a user or by a document it reads, into producing script, which then runs in your visitor's session.`,
+      `${live ? `${live} chat or response container${live === 1 ? '' : 's'} on the page already contain script, onerror or onload handlers, or javascript: links. ` : ''}${sinks ? `First-party code writes model output into the page with innerHTML-style calls in ${sinks} place${sinks === 1 ? '' : 's'} with no sanitiser nearby. ` : ''}A model can be steered, by a user or by a document it reads, into producing script, which then runs in your visitor's session.`,
       'Render model output as text (textContent), or as Markdown run through a sanitiser such as DOMPurify with scripts, event handlers and javascript: URLs removed. Add a strict Content-Security-Policy.');
   }
 

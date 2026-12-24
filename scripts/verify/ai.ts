@@ -206,6 +206,15 @@ const scenarios: Scenario[] = [
         '/api/chat': (_q, res) => json(res, { choices: [{ message: { role: 'assistant', content: reply } }] }),
       }, '/')).result;
       r.lacks(sanitised, 'ai/unsafe-html-render', 'when the reply goes through a sanitiser first');
+
+      // The app's own controls inside a chat widget are not model output.
+      const controls = (await scanRoutes({
+        '/': (_q, res) => html(res, page(`fetch('/api/chat', { method: 'POST', headers: ${MARK}, body: '{"messages":[{"role":"user","content":"hi"}]}' })
+          .then(function (r) { return r.json(); }).then(function (data) { document.getElementById('log').textContent = data.choices[0].message.content; });`,
+          '<div class="chat-widget"><button onclick="void 0">Send</button><div class="message-actions" onmouseover="void 0" onclick="void 0">Copy</div><div id="log" class="chat-message"></div></div>')),
+        '/api/chat': (_q, res) => json(res, { choices: [{ message: { role: 'assistant', content: 'Hello' } }] }),
+      }, '/')).result;
+      r.lacks(controls, 'ai/unsafe-html-render', 'for the click and hover handlers of the chat controls');
     },
   },
   {

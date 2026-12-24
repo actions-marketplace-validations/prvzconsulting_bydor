@@ -8,10 +8,11 @@ import { checkHeaders } from './checks/headers';
 import { checkCors } from './checks/cors';
 import { checkApiQa, loadSpec } from './checks/api-qa';
 import { checkDomSecurity } from './checks/dom-security';
+import { checkLibraries, checkPageData, checkSourceMaps } from './checks/exposure';
 import { checkLayout } from './checks/layout';
 import { checkHipaaHygiene } from './checks/hipaa-hygiene';
 import { checkPaymentHygiene } from './checks/payment-hygiene';
-import { checkPrivacyA11y } from './checks/privacy-a11y';
+import { AD_TRACKERS, checkPrivacyA11y } from './checks/privacy-a11y';
 import { checkWcag } from './checks/wcag';
 import { checkFioriHygiene, prepareUi5 } from './checks/fiori-hygiene';
 import { checkSalesforceHygiene, prepareSalesforce } from './checks/salesforce-hygiene';
@@ -66,6 +67,9 @@ type NamedCheck = { name: string; category: Finding['category']; run: Check; mod
 const PAGE_CHECKS: NamedCheck[] = [
   { name: 'secrets', category: 'secrets', run: checkSecrets },
   { name: 'dom-security', category: 'dom', run: checkDomSecurity },
+  { name: 'source-maps', category: 'headers', run: checkSourceMaps },
+  { name: 'libraries', category: 'dom', run: checkLibraries },
+  { name: 'page-data', category: 'headers', run: checkPageData },
   // Before layout, which scrolls the page and switches lazy images to eager.
   { name: 'payment-hygiene', category: 'pci', run: checkPaymentHygiene, module: 'pci' },
   { name: 'hipaa-hygiene', category: 'hipaa', run: checkHipaaHygiene, module: 'hipaa' },
@@ -315,6 +319,23 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       return page;
     };
     const contexts: BrowserContext[] = [];
+    const trackersIn = (visit: Visit) => AD_TRACKERS.filter((t) => visit.requests.some((r) => t.match(r.url))).map((t) => t.name);
+    const loadWithGpc = async (url: string): Promise<string[]> => {
+      const context = await browser.newContext({
+        viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height },
+        httpCredentials: opts.basicAuth ? { ...opts.basicAuth, origin, send: 'always' } : undefined,
+        serviceWorkers: 'block',
+        acceptDownloads: false,
+        extraHTTPHeaders: { 'sec-gpc': '1' },
+        proxy: guard && { server: guard.server },
+      });
+      try {
+        await context.addInitScript('window.__name = window.__name || ((f) => f); Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, configurable: true });');
+        return trackersIn(await loadVisit(openPage(context), VIEWPORTS[0], url, opts.targetUrl, true, idleMs));
+      } finally {
+        await withTimeout(context.close(), 5_000).catch(() => {});
+      }
+    };
     for (const vp of opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS) {
       const context = await browser.newContext({
         viewport: { width: vp.width, height: vp.height },
@@ -374,6 +395,12 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
           }
         }
         if (contexts[1]) visits.push(await loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs));
+        // US opt-out signal: if the entry page loaded trackers, load it once more as a fresh visitor who sends Global Privacy
+        // Control, and record what still runs. A failed second load only means there is nothing to report about it.
+        if (isEntry && !opts.auth && selection.modules.includes('gdpr') && trackersIn(desktop).length) {
+          log('Repeating the first page with the Global Privacy Control signal');
+          desktop.gpcTrackers = await loadWithGpc(url).catch(() => undefined);
+        }
         // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
         for (const v of visits) { await prepareUi5(v, framework, stallMs); await prepareSalesforce(v, framework, stallMs); await prepareAi(v, framework, stallMs); }
       } catch (e) {

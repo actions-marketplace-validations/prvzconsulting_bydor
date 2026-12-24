@@ -1,6 +1,6 @@
 # Runs Bydor against the bundled vulnerable fixture on a GitHub-hosted runner. Composite action, no Docker.
 # Safe for a public repository: no self-hosted runner is used.
-# The gate is expected to fail here: the fixture is intentionally vulnerable.
+# The gate is expected to fail here: the fixture is intentionally vulnerable. So it is run by hand only; ci.yml runs the tests.
 name: bydor
 
 on:
@@ -9,7 +9,6 @@ on:
       target-url:
         description: 'URL to scan'
         default: 'http://localhost:3000'
-  pull_request:
 
 permissions:
   contents: read

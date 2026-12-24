@@ -11,7 +11,7 @@ exports.CATEGORIES = {
     layout: { group: 'QA', label: 'Layout & runtime', summary: 'Layout/Runtime' },
     pci: { group: 'Compliance', label: 'PCI-DSS checkout hygiene', summary: 'PCI-DSS' },
     hipaa: { group: 'Compliance', label: 'HIPAA portal hygiene', summary: 'HIPAA' },
-    gdpr: { group: 'Compliance', label: 'GDPR pre-consent hygiene', summary: 'GDPR' },
+    gdpr: { group: 'Compliance', label: 'GDPR & US opt-out hygiene', summary: 'GDPR' },
     a11y: { group: 'Compliance', label: 'WCAG 2.1/2.2 accessibility', summary: 'WCAG' },
     fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
     salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },

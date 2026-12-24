@@ -46,6 +46,9 @@ export function routeList(f: Finding, target: string, max = 3): string {
   return routes.slice(0, max).map((r) => routeLabel(r, target)).join(', ') + (routes.length > max ? ` (+${routes.length - max} more)` : '');
 }
 
+/** Shown wherever a report has Info items, so a doubt is not read as a verdict. */
+export const INFO_NOTE = 'Info items are for you to check. Some are only possible problems that Bydor cannot confirm. They never change the result.';
+
 // GitHub rejects comments over 65536 characters.
 const MAX_ROWS_CHARS = 60_000;
 
@@ -67,6 +70,7 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
     `**Target:** \`${maskSensitive(redactUrl(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
       (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
     '',
+    ...(v.info ? [`> 🔵 ${INFO_NOTE}`, ''] : []),
     '| Status | Area | Check | Finding | Fix |',
     '|---|---|---|---|---|',
     ...shown,

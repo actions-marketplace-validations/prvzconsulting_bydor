@@ -42,6 +42,7 @@ function certificateBlock(result, target, when, failOn, git) {
     <tr><th>Critical</th><th>Warning</th><th>Info</th><th>Passed</th></tr>
     <tr><td>${v.critical}</td><td>${v.warning}</td><td>${v.info}</td><td>${v.pass}</td></tr>
   </table>
+  ${v.info ? `<p class="scope">${esc(reporter_1.INFO_NOTE)}</p>` : ''}
   <h2>Pages covered</h2>
   <ul>${pages}${result.pages.length > 15 ? `<li>+${result.pages.length - 15} more</li>` : ''}</ul>
   <div class="sign"><span>Reviewed by</span><span>Signature</span><span>Date</span></div>
@@ -61,6 +62,7 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
     const cards = groups.map((g) => `
   <section class="group">
     <h2 class="gh ${g.sev}">${LABEL[g.sev]} <span>(${g.items.length})</span></h2>
+    ${g.sev === 'info' ? `<p>${esc(reporter_1.INFO_NOTE)}</p>` : ''}
     ${g.items.map((f) => `
     <article class="finding ${f.severity}">
       <div class="top">

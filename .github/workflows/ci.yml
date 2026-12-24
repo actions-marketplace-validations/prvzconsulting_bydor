@@ -1,0 +1,32 @@
+# Builds and tests Bydor itself. Everything runs against local fixtures on the runner: no live site and no secrets.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Same fallback as action.yml, for runner images newer than the pinned Playwright.
+      - name: Install Chromium
+        run: npx playwright install chromium --with-deps || npx playwright install chromium
+      - run: npm run build
+      # action.yml runs the committed dist/, so it has to match src/.
+      - name: Committed build is up to date
+        run: git diff --exit-code -- dist
+      - run: npm test
+      - run: npm run verify:fast
+      - run: npm audit --omit=dev --audit-level=high

@@ -13,6 +13,8 @@ import * as http from 'node:http';
 import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { checkCors } from '../../src/checks/cors';
+import { possibleSecrets, scanText } from '../../src/checks/secrets';
+import { compareVersions, detectLibraries, embeddedData, isPlatformScript, personalData, sourceMapReference, vulnerabilitiesFor } from '../../src/checks/exposure';
 import { chromium } from 'playwright';
 import { runScan as runScanApi, scanFailureReport } from '../../src/api';
 import { hasSpecificGuidance } from '../../src/guidance';
@@ -32,7 +34,7 @@ import { refreshedSessionSecrets, runScan } from '../../src/scanner';
 import type { ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
 import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
-import { config, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario } from './lib';
+import { config, FAST, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario } from './lib';
 
 /** Everything a user could see. `raw: false` leaves out the unmasked finding objects, to test that the reporters mask on their own. */
 const everything = (r: ScanResult, raw = true) => (raw ? JSON.stringify(r.findings) : '') + renderMarkdown(r, 'critical') + generateHtmlReport(r, r.targetUrl, 'critical') + generateCertificateHtml(r, 'critical', {}) + JSON.stringify(buildJsonPayload(r, 'critical')) + JSON.stringify(buildSlackPayload(r, 'critical')) + JSON.stringify(buildTeamsPayload(r, 'critical'));
@@ -64,9 +66,12 @@ const scenarios: Scenario[] = [
       r.has(result, 'headers/exposed-swagger', 'warning'); r.has(result, 'headers/exposed-openapi', 'warning');
       // secrets
       for (const id of Object.keys(PLANTED)) r.has(result, id, 'critical', '(planted in /app.js)');
+      const doubt = r.has(result, 'secrets/possible-secret', 'info', '(a secret-sounding name in /app.js)');
+      r.match('it names the variable', doubt?.detail ?? '', /`clientSecret` in /);
+      r.excludes('the doubtful value is never in any report', everything(result), 'Pz2kLw9vBn4tRy6h', ['feature:redaction']);
       r.has(result, 'secrets/url-query-leak', 'critical'); r.has(result, 'secrets/console-leak', 'critical');
       const reported = new Set(result.findings.filter((f) => f.category === 'secrets' && f.severity !== 'pass').map((f) => f.id));
-      r.check('only the planted rules plus the query and console leaks are reported (the Stripe publishable key and Supabase anon JWT are not)', reported.size === Object.keys(PLANTED).length + 2, [...reported].join(), ['feature:public-key-allowlist']);
+      r.check('only the planted rules plus the query and console leaks are reported (the Stripe publishable key and Supabase anon JWT are not)', reported.size === Object.keys(PLANTED).length + 3, [...reported].join(), ['feature:public-key-allowlist']);
       r.excludes('the publishable key is not echoed', everything(result), 'pk_live_51VerifySafe');
       // DOM XSS
       for (const id of ['dom/url-to-sink', 'dom/untrusted-script-or-iframe', 'dom/insecure-postmessage']) r.has(result, id, 'critical');
@@ -98,6 +103,95 @@ const scenarios: Scenario[] = [
       r.excludes('the console secret value is never reported', out, CONSOLE_SECRET);
       r.excludes('the query-string token is never reported', out, 'abc123def');
       r.excludes('the personal email from the API is never reported', out, FAKE_EMAIL);
+    },
+  },
+  {
+    name: 'secret-lookalikes',
+    describe: 'database URLs with a password are found; ordinary values that resemble service keys are not',
+    async run(r) {
+      const found = (text: string) => scanText(text).map((h) => h.ruleId);
+      for (const url of [`mysql://app:${'Zk9qLm2xPw'}@db.internal:3306/shop`, `mariadb://app:${'Zk9qLm2xPw'}@db.internal/shop`, `redis://:${'Zk9qLm2xPw'}@cache.internal:6379`]) {
+        const scheme = url.split(':')[0];
+        r.equal(`a ${scheme} URL with a password is found`, found(`const u = "${url}";`), ['database-uri']);
+        r.excludes(`the ${scheme} password is masked`, JSON.stringify(scanText(url)), 'Zk9qLm2xPw');
+      }
+      const harmless = [
+        `cache-key-${'9c8d7e6f'.repeat(4)}`, `mailgun cache-key-${'9c8d7e6f'.repeat(4)}`, `key-${'9c8d7e6f'.repeat(4)}`, `TASK${'4e5f6a7b'.repeat(4)}`,
+        'xoxo-gossip-girl', 'npm_config_registry', 'glpat-short', 'SG.example.value', 'redis://cache.internal:6379', 'https://hooks.slack.com/services/', 'sb_publishable_abcdefghij1234567890',
+      ];
+      const doubt = (name: string, value: string) => possibleSecrets(`var c = { ${name}: "${value}" };`);
+      const random = 'Qx7m' + 'Pz2kLw9vBn4tRy6h';
+      r.equal('a secret-sounding name with a random value is a doubt', [doubt('secretApiKey', random), doubt('CLIENT_SECRET', random), doubt('"db.password"', random)].map((x) => x.length), [1, 1, 1]);
+      r.equal('public, unrelated, wordy and placeholder values are not', [
+        doubt('publicApiKey', random), doubt('apiKey', random), doubt('Uo.stylesheetToken', 'lwc-' + '7c1bq2k9f3a'), doubt('token', 'f.concat(a1,b2);x9()'),
+        possibleSecrets(`<script data-cf-beacon='{"version":"2024.11.0","token":"${random}"}'></script>`),
+        doubt('csrfToken', random), doubt('nextPageToken', random), doubt('buildHash', random), doubt('passwordLabel', random),
+        doubt('password', 'new-password'), doubt('apiKey', 'your_key_1234567890'), doubt('apiKey', 'AIza' + 'SyA1234567890abcdefghijklmnopqrstu'), doubt('token', '/api/v1/token/refresh2'),
+      ].flat(), []);
+      r.equal('look-alike values are not reported', harmless.filter((v) => found(`const v = "${v}";`).length), []);
+    },
+  },
+  {
+    name: 'exposure',
+    describe: 'source maps, an old library, personal details in Next.js data and a tracker that ignores Global Privacy Control, and a site that does none of it',
+    async run(r) {
+      const fake: GuardOptions = { resolve: async () => ['93.184.216.34'], dial: (a) => (a === '93.184.216.34' ? '127.0.0.1' : a) };
+      const signals: string[] = [];
+      let port = 0;
+      const js = (body: string) => (_q: unknown, res: ServerResponse) => { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(body); };
+      const hidden = `ghp_${'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3h2'}`;
+      const people = [{ name: 'A', email: 'ann.lee@mail.invalid', phone: '+1 555 010 0001' }, { name: 'B', email: 'bo.kim@mail.invalid', phone: '+1 555 010 0002' }];
+      const routes = (bad: boolean): Record<string, Handler> => ({
+        '/': (q, res) => {
+          html(res, `<!doctype html><html lang="en"><head><title>x</title></head><body><main><h1>x</h1></main>
+            <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: bad ? { people } : { people: [{ name: 'A' }], contact: { email: 'support@shop.invalid' } } } })}</script>
+            <script src="/vendor.js"></script><script src="/app.js"></script>
+            ${bad ? `<script>fetch('http://www.clarity.ms:${port}/collect', { mode: 'no-cors' });</script>` : ''}</body></html>`);
+        },
+        '/vendor.js': js(`/*! jQuery v${bad ? '1.8.3' : '99.0.0'} | (c) */ window.x = 1;`),
+        '/app.js': js(`window.y = 2;${bad ? '\n//# sourceMappingURL=app.js.map' : ''}`),
+        '/app.js.map': (_q, res) => json(res, { version: 3, sources: ['src/app.ts'], sourcesContent: [`// deploy note\nconst t = "${hidden}";`], mappings: '' }),
+        '/collect': (q, res) => { signals.push(String(q.headers['sec-gpc'] ?? '')); res.writeHead(204); res.end(); },
+      });
+      const scanSite = async (bad: boolean) => {
+        const site = await serveRoutes(routes(bad));
+        port = Number(new URL(site.origin).port);
+        try {
+          return await runScan({ targetUrl: `http://shop.test:${port}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: FAST, blockPrivateNetworks: true, networkGuard: fake });
+        } finally { await site.close(); }
+      };
+      const result = await scanSite(true);
+      const map = r.has(result, 'headers/exposed-sourcemap', 'warning');
+      r.match('the source map finding says it may be intentional', map?.detail ?? '', /on purpose/);
+      r.has(result, 'secrets/github-token', 'critical', '(only in the original source, not the bundle)');
+      const lib = r.has(result, 'dom/vulnerable-library', 'warning');
+      r.match('it names the library, version and what was not tested', `${lib?.title} ${lib?.detail} ${lib?.remediation}`, /jquery 1\.8\.3[\s\S]*CVE-[\s\S]*does not test[\s\S]*Upgrade jquery to/);
+      const data = r.has(result, 'headers/private-data-in-page', 'info');
+      r.match('the fields are named and counted', data?.detail ?? '', /email \(2 different\), phone \(2 different\)/);
+      for (const value of ['ann.lee', '010 0002', hidden.slice(8)]) r.excludes('no embedded value is reported', everything(result), value, ['feature:redaction']);
+      const gpc = r.has(result, 'gdpr/tracker-despite-gpc', 'info');
+      r.match('it names the tracker and does not claim a broken law', gpc?.detail ?? '', /Microsoft Clarity[\s\S]*not proof/);
+      r.check('the second load really sent Sec-GPC: 1', signals.includes('1') && signals.includes(''), JSON.stringify(signals), ['gdpr/tracker-despite-gpc']);
+      r.check('the Markdown, HTML and certificate say what Info means', [renderMarkdown(result, 'critical'), generateHtmlReport(result, result.targetUrl, 'critical'), generateCertificateHtml(result, 'critical', {})].every((o) => o.includes('They never change the result')), 'a report has Info items without the note', ['feature:report-markdown']);
+      const clean = await scanSite(false);
+      for (const id of ['headers/exposed-sourcemap', 'dom/vulnerable-library', 'headers/private-data-in-page', 'gdpr/tracker-despite-gpc', 'secrets/github-token']) r.lacks(clean, id);
+
+      r.equal('libraries shipped by Salesforce or SAP are told apart from the site\'s own', [
+        'https://x.invalid/auraFW/javascript/abc/aura_prod.js', 'https://x.invalid/s/sfsites/auraFW/a.js', 'https://ui5.sap.com/1.96.0/resources/sap-ui-core.js',
+        'https://x.invalid/sap/public/bc/ui5_ui5/resources/sap/ui/thirdparty/jquery.js', 'https://x.invalid/resource/1700000000000/jquery.js', 'https://x.invalid/js/jquery.js',
+      ].map(isPlatformScript), [true, true, true, true, false, false]);
+
+      // Detector details that do not need a browser.
+      r.equal('versions compare as numbers, pre-releases first', [compareVersions('1.10.0', '1.9.1'), compareVersions('3.0.0-beta1', '3.0.0'), compareVersions('2.0', '2.0.0')], [1, -1, 0]);
+      r.equal('a library is read from a CDN file name or path', [detectLibraries('https://cdn.invalid/ajax/libs/jquery/1.8.3/jquery.min.js', '').map((l) => `${l.name} ${l.version}`), detectLibraries('https://x.invalid/js/jquery-3.4.1.min.js', '').map((l) => l.version)], [['jquery 1.8.3'], ['3.4.1']]);
+      r.equal('a current version has nothing listed', vulnerabilitiesFor('jquery', '99.0.0'), []);
+      r.equal('only a real source map comment counts', [sourceMapReference('var a = "//# sourceMappingURL=no.map";', {}), sourceMapReference('x()\n//# sourceMappingURL=a.js.map\n', {}), sourceMapReference('x()', { sourcemap: 'h.map' })], [undefined, 'a.js.map', 'h.map']);
+      const flight = `<script>self.__next_f.push([1,${JSON.stringify('5:' + JSON.stringify([{ passwordHash: '$2b$10$' + 'a'.repeat(40) }]))}])</script>`;
+      r.equal('App Router data is read, and one password hash is enough', personalData(embeddedData(flight)), [{ label: 'password or password hash', count: 1 }]);
+      r.equal('public structured data, one contact, a label and masked values are not flagged', [
+        personalData(embeddedData('<script type="application/ld+json">[{"email":"a@x.invalid"},{"email":"b@x.invalid"}]</script>')),
+        personalData('{"email":"owner@shop.invalid"}'), personalData('{"password":"Password"}'), personalData('[{"email":"a***@x.invalid"},{"phone":"hidden"}]'),
+      ].flat(), []);
     },
   },
   {
