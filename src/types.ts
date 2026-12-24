@@ -196,4 +196,6 @@ export interface ScanResult {
   findings: Finding[];
   ignoredCount: number;
   durationMs: number;
+  /** Screen sizes scanned. Absent means both. */
+  screens?: ('desktop' | 'mobile')[];
 }

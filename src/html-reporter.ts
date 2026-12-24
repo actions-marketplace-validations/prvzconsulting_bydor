@@ -125,7 +125,7 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   .rid { margin-left:auto; background:var(--bg); padding:2px 6px; border-radius:4px; color:var(--ink); }
   h3 { margin:8px 0 6px; font-size:16px; }
   dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 12px; font-size:14px; }
-  dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; }
+  dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
   footer { margin-top:32px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; }
   @media (max-width:700px) { .cards { grid-template-columns:repeat(2,1fr); } header { flex-direction:column; } .actions { text-align:left; } }
   .cert { display:none; }

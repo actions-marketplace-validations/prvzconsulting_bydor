@@ -1,5 +1,5 @@
 name: 'Bydor Release Gate'
-description: 'Black-box pre-release security, compliance & QA gate for web, Salesforce, SAP Fiori and AI apps. Zero telemetry.'
+description: 'Black-box pre-release security, compliance and QA gate for web, Salesforce, SAP Fiori and AI apps. Zero telemetry.'
 author: 'Bydor'
 branding:
   icon: shield
@@ -34,6 +34,14 @@ inputs:
     default: '1'
   pdf-report:
     description: 'Path for a PDF QA sign-off certificate (relative to the workspace). Empty disables it.'
+    required: false
+    default: ''
+  executive-report:
+    description: 'Path for a report written for non-technical readers: .html, or .pdf for a PDF. Empty disables it.'
+    required: false
+    default: ''
+  run-by:
+    description: 'Name printed on the executive report. Default: the GitHub user who triggered the run.'
     required: false
     default: ''
   openapi:
@@ -104,6 +112,9 @@ outputs:
   pdf-report:
     description: 'Absolute path of the generated PDF certificate, if requested.'
     value: ${{ steps.scan.outputs.pdf-report }}
+  executive-report:
+    description: 'Absolute path of the executive report, if requested.'
+    value: ${{ steps.scan.outputs.executive-report }}
 runs:
   using: 'composite'
   steps:
@@ -142,6 +153,8 @@ runs:
         INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
         INPUT_MAX-PAGES: ${{ inputs.max-pages }}
         INPUT_PDF-REPORT: ${{ inputs.pdf-report }}
+        INPUT_EXECUTIVE-REPORT: ${{ inputs.executive-report }}
+        INPUT_RUN-BY: ${{ inputs.run-by }}
         INPUT_OPENAPI: ${{ inputs.openapi }}
         INPUT_COMPLIANCE: ${{ inputs.compliance }}
         INPUT_FRAMEWORK: ${{ inputs.framework }}

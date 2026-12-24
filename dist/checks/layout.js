@@ -5,6 +5,22 @@ const secrets_1 = require("./secrets");
 const async_1 = require("../utils/async");
 const origin_1 = require("../utils/origin");
 const EVALUATE_TIMEOUT_MS = 15_000;
+/**
+ * True when another site's image was withheld from the scanner rather than shown to be missing: it answered 401, 403 or
+ * 429, or Chromium discarded a non-image reply (which is how such a refusal usually arrives). Image hosts often turn away
+ * automated browsers while serving visitors normally.
+ */
+function refusedToScanner(visit, src, origin) {
+    if (!/^https?:/i.test(src) || (0, origin_1.isFirstParty)(src, origin))
+        return false;
+    return (visit.resources ?? []).some((r) => r.url === src && [401, 403, 429].includes(r.status))
+        || (visit.requests ?? []).some((r) => r.url === src && /ERR_BLOCKED_BY_ORB/.test(r.failure ?? ''));
+}
+/** Names the images and, for those on another site, which site serves them. */
+function imageList(sources, origin) {
+    const elsewhere = [...new Set(sources.filter((u) => /^https?:/i.test(u) && !(0, origin_1.isFirstParty)(u, origin)).map((u) => new URL(u).hostname))];
+    return `${sources.slice(0, 3).map(secrets_1.redactUrl).join(', ')}${sources.length > 3 ? ` (+${sources.length - 3} more)` : ''}${elsewhere.length ? `. Served by ${elsewhere.join(', ')}; the page to fix is yours, which links to ${sources.length === 1 ? 'it' : 'them'}` : ''}`;
+}
 async function measure(visit) {
     const { page } = visit;
     // Encourage lazy images to load before measuring.
@@ -14,8 +30,12 @@ async function measure(visit) {
         const describe = (el) => {
             const e = el;
             const cls = typeof e.className === 'string' ? e.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
-            const txt = (e.innerText || e.value || '').trim().slice(0, 24);
-            return `${el.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${cls ? '.' + cls : ''}${txt ? ` "${txt}"` : ''}`;
+            const full = (e.innerText || e.value || '').replace(/\s+/g, ' ').trim();
+            const txt = full.length > 24 ? `${full.slice(0, 24).trimEnd()}…` : full;
+            const tag = el.tagName.toLowerCase();
+            // Words a person can find on the page come first; the selector is only for what has no text.
+            const kind = tag === 'a' ? 'link' : tag === 'button' ? 'button' : /^(input|select|textarea)$/.test(tag) ? 'form field' : 'text';
+            return txt ? `${kind} “${txt}”` : `\`${tag}${e.id ? '#' + e.id : ''}${cls ? '.' + cls : ''}\``;
         };
         const de = document.documentElement;
         const vw = de.clientWidth;
@@ -62,7 +82,7 @@ async function measure(visit) {
             if (!top || h.contains(top) || top.contains(h))
                 continue;
             const other = top.closest(INTERACTIVE);
-            obscured.push(`${describe(h)} ${other ? 'overlapped by' : 'covered by'} ${describe(other ?? top)}`);
+            obscured.push(`${describe(h)} is ${other ? 'overlapped by' : 'covered by'} ${describe(other ?? top)}`);
         }
         window.scrollTo(0, 0);
         const brokenImages = Array.from(document.images)
@@ -108,7 +128,7 @@ const checkLayout = async (ctx) => {
             out.push({
                 id: `layout/overflow-${v.name}`, category: 'layout', severity: 'warning',
                 title: `Horizontal overflow at ${tag}`,
-                detail: `scrollWidth ${m.overflow.scrollWidth}px > clientWidth ${m.overflow.clientWidth}px.${m.overflow.offenders.length ? ' Widest: ' + m.overflow.offenders.join('; ') : ''}`,
+                detail: `The page is ${m.overflow.scrollWidth}px wide on a ${m.overflow.clientWidth}px screen, so it scrolls sideways.${m.overflow.offenders.length ? ' Widest: ' + m.overflow.offenders.join('; ') : ''}`,
                 remediation: 'Constrain the offending element (`max-width: 100%`, flexible widths, `overflow-wrap`) and test with browser devtools at this width.',
                 location: loc(v),
             });
@@ -122,12 +142,24 @@ const checkLayout = async (ctx) => {
                 location: loc(v),
             });
         }
-        if (m.brokenImages.length) {
+        const images = [...new Set(m.brokenImages)];
+        const refused = images.filter((u) => refusedToScanner(v, u, ctx.origin));
+        const broken = images.filter((u) => !refused.includes(u));
+        if (broken.length) {
             out.push({
                 id: `layout/broken-images-${v.name}`, category: 'layout', severity: 'warning',
-                title: `${m.brokenImages.length} broken image(s) at ${tag}`,
-                detail: m.brokenImages.slice(0, 3).map(secrets_1.redactUrl).join(', ') + (m.brokenImages.length > 3 ? ' …' : ''),
-                remediation: 'Fix the image URLs/paths or remove the elements; check deploy artifacts include the assets.',
+                title: `${broken.length} broken image(s) on this page at ${tag}`,
+                detail: imageList(broken, ctx.origin),
+                remediation: 'Fix the image URLs/paths on your page or remove the elements; check deploy artifacts include the assets.',
+                location: loc(v),
+            });
+        }
+        if (refused.length) {
+            out.push({
+                id: `layout/broken-images-${v.name}`, category: 'layout', severity: 'info',
+                title: `${refused.length} image(s) from another site could not be checked at ${tag}`,
+                detail: `${imageList(refused, ctx.origin)}. The image host refused the scanner, which some do to automated browsers, so visitors may see the image normally.`,
+                remediation: 'Open the page in your own browser. If the image is missing there too, fix the link; serving your own copy avoids depending on the other site.',
                 location: loc(v),
             });
         }

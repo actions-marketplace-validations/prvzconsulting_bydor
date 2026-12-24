@@ -8,11 +8,12 @@
  * Read-only, like the CLI. Throws (with credentials scrubbed) if the target cannot be scanned; use `scanFailureReport`
  * to turn that into a report-shaped answer.
  */
+import { buildExecutive, type ExecutiveSummary } from './executive';
 import { guidanceFor, type Guidance } from './guidance';
 import { parseBasicAuth, parseCompliance, parseFramework, parseMaxPages, parseTargetUrl } from './options';
 import { runScan as scanSite } from './scanner';
 import type { AuthOptions } from './auth';
-import { CATEGORIES, type BydorConfig, type Finding, type ScanResult, type Severity } from './types';
+import { CATEGORIES, type BydorConfig, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 
 export const SCAN_REPORT_VERSION = 1;
 
@@ -38,6 +39,8 @@ export interface ScanConfig {
   fast?: boolean;
   deadlineMs?: number;
   log?: (message: string) => void;
+  /** Who started the scan, printed on the executive report. */
+  runBy?: string;
 }
 
 export interface ReportFinding extends Finding {
@@ -65,13 +68,15 @@ export interface ScanReport {
   plainSummary: string;
   ignoredCount: number;
   findings: ReportFinding[];
+  /** The same scan for a reader who decides about the release: decision, impact, next step, owner and pages per issue. */
+  executive: ExecutiveSummary;
 }
 
 const ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2, pass: 3 };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Adds guidance to every finding and builds the summary. Pure: used by `runScan` and by tests. */
-export function buildReport(result: ScanResult, scannedAt = new Date()): ScanReport {
+export function buildReport(result: ScanResult, scannedAt = new Date(), options: { failOn?: FailOn; runBy?: string } = {}): ScanReport {
   const findings: ReportFinding[] = [...result.findings]
     .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
     .map((f) => {
@@ -94,7 +99,7 @@ export function buildReport(result: ScanResult, scannedAt = new Date()): ScanRep
   ].filter(Boolean).join(' ');
   return {
     schemaVersion: SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
-    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings,
+    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, executive: buildExecutive(result, { ...options, scannedAt }),
   };
 }
 
@@ -124,7 +129,7 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     deadlineMs: config.deadlineMs,
     log: config.log,
   });
-  return buildReport(result);
+  return buildReport(result, new Date(), { runBy: config.runBy });
 }
 
 export type { Guidance };

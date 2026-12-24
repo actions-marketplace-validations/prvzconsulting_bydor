@@ -7,8 +7,13 @@ const phi_mask_1 = require("../utils/phi-mask");
 const sensitive_1 = require("../utils/sensitive");
 const secrets_1 = require("./secrets");
 exports.TRACKERS = ['connect.facebook.net', 'googletagmanager.com', 'google-analytics.com', 'doubleclick.net', 'tiktok.com', 'hotjar.com', 'mixpanel.com', 'segment.io', 'segment.com'];
-const PORTAL_SEGMENT = /^(?:patients?|portal|intake|health|charts?|appointments?|telehealth|ehr|clinics?|medical)(?:[-_.]|$)/i;
-const isPortalRoute = (url) => new URL(url).pathname.split('/').some((s) => PORTAL_SEGMENT.test(s));
+const PORTAL_SEGMENT = /^(?:patients?|portal|intake|appointments?|telehealth|ehr)(?:[-_.]|$)/i;
+// Everyday words as well (a "health" book category, a "charts" page), so they count only as the first part of the address.
+const PORTAL_AREA = /^(?:health|medical|clinics?|charts?)$/i;
+const isPortalRoute = (url) => {
+    const parts = new URL(url).pathname.split('/').filter(Boolean);
+    return parts.some((s) => PORTAL_SEGMENT.test(s)) || PORTAL_AREA.test(parts[0] ?? '');
+};
 exports.isPortalRoute = isPortalRoute;
 /** PHI parameter names in a URL, including in a page URL passed along as a parameter (as analytics does). */
 function phiParams(url, nested = false) {

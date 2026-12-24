@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
 import * as path from 'node:path';
+import { writeExecutiveReport } from './executive-reporter';
 import { generateHtmlReport } from './html-reporter';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
@@ -41,11 +42,13 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --html [path]          Write a self-contained HTML report (default bydor-report.html)
   --open                 Write bydor-report.html (unless --html path given) and open it in the default browser
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
+  --executive [path]     Write the report for non-technical readers (default bydor-executive.html; a .pdf name writes a PDF)
+  --run-by <name>        Name printed on the executive report
   -h, --help
 Exit code: 0 pass, 1 gate failed, 2 error.`;
 
 const DEFAULT_HTML = 'bydor-report.html';
-const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf' };
+const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf', '--executive': 'bydor-executive.html' };
 
 /** Lets `--html` and `--pdf` be used without a value: insert the default path if the next token is absent, a flag, or the URL. */
 function normalizeArgv(argv: string[]): string[] {
@@ -78,6 +81,8 @@ async function main(): Promise<number> {
       output: { type: 'string' },
       html: { type: 'string' },
       pdf: { type: 'string' },
+      executive: { type: 'string' },
+      'run-by': { type: 'string' },
       'max-pages': { type: 'string' },
       openapi: { type: 'string' },
       compliance: { type: 'string' },
@@ -129,7 +134,7 @@ async function main(): Promise<number> {
     throw e;
   });
   if (values['report-json']) {
-    fs.writeFileSync(values['report-json'], JSON.stringify(buildReport(result), null, 2));
+    fs.writeFileSync(values['report-json'], JSON.stringify(buildReport(result, new Date(), { failOn, runBy: values['run-by'] }), null, 2));
     console.error(`[bydor] JSON report: ${path.resolve(values['report-json'])}`);
   }
   const md = renderMarkdown(result, failOn);
@@ -142,6 +147,7 @@ async function main(): Promise<number> {
     if (values.open) openInBrowser(htmlPath);
   }
   if (values.pdf) console.error(`[bydor] PDF certificate: ${await writePdfCertificate(result, failOn, values.pdf)}`);
+  if (values.executive) console.error(`[bydor] executive report: ${await writeExecutiveReport(result, values.executive, { failOn, runBy: values['run-by'] })}`);
   await notify(result);
   return evaluate(result.findings, failOn).failed ? 1 : 0;
 }

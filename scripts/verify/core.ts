@@ -81,10 +81,13 @@ const scenarios: Scenario[] = [
       // API hygiene seen in traffic
       r.has(result, 'api/cache-or-nosniff', 'warning');
       // layout / runtime, both viewports
-      for (const vp of ['desktop', 'mobile']) {
-        r.has(result, `layout/overflow-${vp}`, 'warning'); r.has(result, `layout/obscured-${vp}`, 'warning');
-        r.has(result, `layout/broken-images-${vp}`, 'warning'); r.has(result, `layout/http-5xx-${vp}`, 'critical');
-        r.has(result, `layout/console-errors-${vp}`, 'warning');
+      r.has(result, 'layout/overflow-desktop', 'warning'); r.has(result, 'layout/overflow-mobile', 'warning');
+      // The fixture breaks the same way at both sizes, so these are one finding each, naming both.
+      for (const [name, severity] of [['obscured', 'warning'], ['broken-images', 'warning'], ['http-5xx', 'critical'], ['console-errors', 'warning']] as const) {
+        const hit = r.has(result, `layout/${name}-desktop`, severity);
+        if (!result.findings.some((f) => f.id === 'layout/overflow-mobile')) continue; // --fast scans the desktop viewport only
+        r.match(`${name} is reported once for both viewports`, hit?.title ?? '', /desktop 1440x900 and mobile 390x844$/);
+        r.lacks(result, `layout/${name}-mobile`, '(folded into the desktop finding)');
       }
       r.has(result, 'layout/broken-link', 'warning', '(a linked page returned 404 while crawling)');
       // WCAG
@@ -452,6 +455,12 @@ const scenarios: Scenario[] = [
       const layout = await checkLayout(broken(boom));
       r.has(layout, 'layout/unmeasured-desktop', 'warning', '(a frozen page)');
       r.has(await checkLayout(fakeContext('https://app.example/', { name: 'mobile', consoleErrors: [], pageErrors: [] }, { evaluate: boom as never })), 'layout/unmeasured-mobile', 'warning', '(a frozen mobile page)');
+      // A problem only the small screen has keeps its own mobile finding.
+      const small = await checkLayout(fakeContext('https://app.example/', {
+        name: 'mobile', consoleErrors: ['boom'], pageErrors: [], resources: [{ url: 'https://app.example/api', method: 'GET', status: 500, resourceType: 'fetch' }] as never,
+        page: { waitForLoadState: async () => {}, evaluate: async () => ({ overflow: { scrollWidth: 0, clientWidth: 0, offenders: [] }, obscured: ['button covered by div'], brokenImages: ['https://app.example/x.png'] }) } as never,
+      }));
+      for (const [name, severity] of [['obscured', 'warning'], ['broken-images', 'warning'], ['http-5xx', 'critical'], ['console-errors', 'warning']] as const) r.has(small, `layout/${name}-mobile`, severity, '(on mobile only)');
       const quiet = await checkHipaaHygiene(fakeContext('https://clinic.example/patient/portal', { mainHeaders: { 'cache-control': 'no-store' }, resources: [] }, { authenticated: true }));
       r.has(quiet, 'hipaa/ok', 'pass', '(a patient route with nothing wrong)');
     },

@@ -25,6 +25,10 @@ export function idsInSource(): Set<string> {
   const literal = new RegExp(`['\`"](${CATEGORIES})/([a-z0-9][a-z0-9-]*)['\`"]`, 'g');
   for (const file of walk(path.join(ROOT, 'src'))) {
     const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+    // The executive wording only renames findings that already exist, keyed without their -desktop / -mobile ending.
+
+    if (file.endsWith('executive-wording.ts')) continue;
+
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(literal)) if (!NOT_FINDINGS.has(`${m[1]}/${m[2]}`)) found.add(`${m[1]}/${m[2]}`);
     for (const m of text.matchAll(/id: `layout\/([a-z0-9-]+)-\$\{v\.name\}`/g)) for (const v of ['desktop', 'mobile']) found.add(`layout/${m[1]}-${v}`);

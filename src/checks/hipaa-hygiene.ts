@@ -7,9 +7,14 @@ import { isPhiKey, phiEvidence, piiFields } from '../utils/sensitive';
 import { redactUrl } from './secrets';
 
 export const TRACKERS = ['connect.facebook.net', 'googletagmanager.com', 'google-analytics.com', 'doubleclick.net', 'tiktok.com', 'hotjar.com', 'mixpanel.com', 'segment.io', 'segment.com'];
-const PORTAL_SEGMENT = /^(?:patients?|portal|intake|health|charts?|appointments?|telehealth|ehr|clinics?|medical)(?:[-_.]|$)/i;
+const PORTAL_SEGMENT = /^(?:patients?|portal|intake|appointments?|telehealth|ehr)(?:[-_.]|$)/i;
+// Everyday words as well (a "health" book category, a "charts" page), so they count only as the first part of the address.
+const PORTAL_AREA = /^(?:health|medical|clinics?|charts?)$/i;
 
-export const isPortalRoute = (url: string): boolean => new URL(url).pathname.split('/').some((s) => PORTAL_SEGMENT.test(s));
+export const isPortalRoute = (url: string): boolean => {
+  const parts = new URL(url).pathname.split('/').filter(Boolean);
+  return parts.some((s) => PORTAL_SEGMENT.test(s)) || PORTAL_AREA.test(parts[0] ?? '');
+};
 
 /** PHI parameter names in a URL, including in a page URL passed along as a parameter (as analytics does). */
 function phiParams(url: string, nested = false): string[] {

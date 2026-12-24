@@ -37,11 +37,11 @@ test('wcag: severity mapping, evidence and summaries', () => {
   const rows = out.map((f) => [f.id, f.severity]);
   assert.deepEqual(rows, [['a11y/wcag-violation', 'critical'], ['a11y/wcag-violation', 'warning'], ['a11y/wcag-summary', 'info']]);
   const [crit, serious, summary] = out;
-  assert.match(crit.detail, /Rule `image-alt` \(critical\) on 2 element\(s\): `img\.logo`, `#hero > img`/);
+  assert.match(crit.detail, /Rule `image-alt` \(critical\), 2 element\(s\)\..*\n• `img\.logo`\. Fix:.*\n• `#hero > img`/s);
   assert.match(crit.detail, /https:\/\/dequeuniversity\.com\/rules\/axe\/4\.10\/image-alt/);
   assert.equal(crit.title, 'WCAG: Help for image-alt');
   assert.match(serious.detail, /\(serious\)|\(color-contrast\)|`color-contrast`/);
-  assert.match(summary.detail, /2 moderate element\(s\) \(some-moderate\); 2 minor element\(s\) \(no-impact, some-minor\)/);
+  assert.match(summary.detail, /2 moderate element\(s\): Help for some-moderate\. 2 minor element\(s\): Help for no-impact; Help for some-minor/);
   assert.ok(out.every((f) => f.category === 'a11y' && f.location === 'https://x.test/'));
 });
 
@@ -61,7 +61,7 @@ test('wcag: selectors from iframes and shadow roots are flattened and long ones 
   assert.equal(selectorOf(['host', ['shadow', 'x']]), 'host >> shadow >> x');
   assert.ok(selectorOf(['x'.repeat(500)]).length <= 100);
   const many = violationsToFindings([v('label', 'critical', Array.from({ length: 10 }, (_, i) => [`#f${i}`]))]);
-  assert.match(many[0].detail, /on 10 element\(s\): `#f0`, `#f1`, `#f2` \(\+7 more\)/);
+  assert.match(many[0].detail, /, 10 element\(s\)\..*\n• `#f0`\. Fix:.*\n• `#f1`\. Fix:.*\n• `#f2`\. Fix:.*\n\(\+7 more\)/s);
   const dup = violationsToFindings([v('label', 'critical', [['#a'], ['#a']])]);
   assert.doesNotMatch(dup[0].detail, /more/);
 });

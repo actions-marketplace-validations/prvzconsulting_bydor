@@ -1,6 +1,7 @@
 import * as core from '@actions/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { writeExecutiveReport } from './executive-reporter';
 import { generateHtmlReport } from './html-reporter';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
@@ -69,6 +70,16 @@ async function main(): Promise<void> {
       core.info(`PDF certificate written to ${written}`);
     } catch (e) {
       core.warning(`Could not write PDF certificate: ${(e as Error).message}`);
+    }
+  }
+  const executivePath = core.getInput('executive-report');
+  if (executivePath) {
+    try {
+      const written = await writeExecutiveReport(result, executivePath, { failOn, runBy: core.getInput('run-by') || process.env.GITHUB_ACTOR });
+      core.setOutput('executive-report', written);
+      core.info(`Executive report written to ${written}`);
+    } catch (e) {
+      core.warning(`Could not write executive report: ${(e as Error).message}`);
     }
   }
   await notify(result);
