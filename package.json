@@ -1,6 +1,6 @@
 {
   "name": "bydor",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Bydor: outside-in, black-box Security & Production Readiness release gate (GitHub Action).",
   "private": true,
   "license": "MIT",
@@ -28,6 +28,9 @@
     "@axe-core/playwright": "^4.14.1",
     "acorn": "^8.19.2",
     "playwright": "1.66.1"
+  },
+  "overrides": {
+    "undici": "^6.29.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

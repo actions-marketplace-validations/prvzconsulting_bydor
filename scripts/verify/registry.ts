@@ -8,17 +8,17 @@ const both = (prefix: string, names: string[]) => names.flatMap((n) => ['desktop
 const group = (prefix: string, names: string[]) => names.map((n) => `${prefix}/${n}`);
 
 export const FINDING_IDS: string[] = [
-  ...group('headers', ['csp-missing', 'hsts-missing', 'hsts-weak', 'xfo-missing', 'xcto-missing', 'referrer-policy-missing', 'cookie-flags', 'exposed-env', 'exposed-git', 'exposed-swagger', 'exposed-openapi', 'ok']),
+  ...group('headers', ['csp-missing', 'hsts-missing', 'hsts-weak', 'xfo-missing', 'xcto-missing', 'referrer-policy-missing', 'cookie-flags', 'exposed-env', 'exposed-git', 'exposed-swagger', 'exposed-openapi', 'exposed-sourcemap', 'private-data-in-page', 'ok']),
   ...group('cors', ['wildcard-credentials', 'reflected-origin-credentials', 'unauth-secrets', 'unauth-pii', 'ok', 'none', 'unreachable']),
-  ...group('dom', ['url-to-sink', 'untrusted-script-or-iframe', 'insecure-postmessage', 'javascript-href', 'ok', 'not-analyzed']),
-  ...group('secrets', ['stripe-secret-key', 'aws-access-key', 'github-token', 'anthropic-key', 'openai-key', 'database-uri', 'private-key', 'supabase-service-role', 'huggingface-token', 'replicate-token', 'groq-key', 'xai-key', 'url-query-leak', 'console-leak', 'none']),
+  ...group('dom', ['url-to-sink', 'untrusted-script-or-iframe', 'insecure-postmessage', 'javascript-href', 'vulnerable-library', 'ok', 'not-analyzed']),
+  ...group('secrets', ['stripe-secret-key', 'aws-access-key', 'github-token', 'anthropic-key', 'openai-key', 'database-uri', 'private-key', 'supabase-service-role', 'huggingface-token', 'replicate-token', 'groq-key', 'xai-key', 'slack-token', 'slack-webhook', 'sendgrid-key', 'gitlab-token', 'npm-token', 'shopify-token', 'supabase-secret-key', 'twilio-api-key', 'google-oauth-secret', 'mailgun-key', 'possible-secret', 'url-query-leak', 'console-leak', 'none']),
   ...group('api', ['cache-or-nosniff', 'graphql-introspection', 'not-tested', 'ok', 'sensitive-field-leak', 'spec-mismatch', 'unauth-endpoint']),
   ...both('layout', ['overflow', 'obscured', 'broken-images', 'http-5xx', 'console-errors', 'ok', 'unmeasured']),
   ...group('layout', ['main-status', 'broken-link', 'page-unreachable']),
   ...group('a11y', ['wcag-violation', 'wcag-summary', 'not-analyzed', 'ok']),
   ...group('payment', ['insecure-checkout', 'raw-card-input', 'checkout-csp-or-sri', 'not-analyzed', 'ok']),
   ...group('hipaa', ['phi-in-url-or-console', 'third-party-tracker', 'cacheable-portal-page', 'ok']),
-  ...group('gdpr', ['pre-consent-tracker', 'ok']),
+  ...group('gdpr', ['pre-consent-tracker', 'tracker-despite-gpc', 'ok']),
   'scan/failed',
   ...group('ai', ['endpoint-inventory', 'key-in-request', 'key-in-storage', 'key-in-bundle', 'open-proxy', 'prompt-or-tools-exposed', 'verbose-provider-error', 'unsafe-html-render', 'not-settled', 'ok']),
   ...group('fiori', ['unsafe-html-control', 'odata-csrf-or-exposure', 'odata-batch-error', 'odata-anonymous-data', 'odata-verbose-error', 'csrf-weak', 'debug-mode', 'outdated-ui5',

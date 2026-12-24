@@ -1,5 +1,5 @@
 name: 'Bydor Release Gate'
-description: 'Black-box pre-release security, compliance & QA gate for web, Salesforce, SAP Fiori & AI apps. Zero telemetry.'
+description: 'Black-box pre-release security, compliance & QA gate for web, Salesforce, SAP Fiori and AI apps. Zero telemetry.'
 author: 'Bydor'
 branding:
   icon: shield

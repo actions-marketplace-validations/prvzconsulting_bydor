@@ -1,12 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkSecrets = void 0;
+exports.checkSecrets = exports.VENDOR_SCRIPT = void 0;
 exports.isPublicClientKey = isPublicClientKey;
 exports.scanText = scanText;
 exports.redactText = redactText;
 exports.scanConsoleMessage = scanConsoleMessage;
 exports.sensitiveQueryParams = sensitiveQueryParams;
 exports.redactUrl = redactUrl;
+exports.possibleSecrets = possibleSecrets;
 const origin_1 = require("../utils/origin");
 const sensitive_1 = require("../utils/sensitive");
 const defaultRedact = (m) => `${m.slice(0, 7)}…[${m.length} chars]`;
@@ -22,11 +23,22 @@ const RULES = [
     { id: 'replicate-token', title: 'Replicate API token exposed', re: /\br8_[A-Za-z0-9]{37}\b/g },
     { id: 'groq-key', title: 'Groq API key exposed', re: /\bgsk_[A-Za-z0-9]{52}\b/g },
     { id: 'xai-key', title: 'xAI API key exposed', re: /\bxai-[A-Za-z0-9]{80}\b/g },
+    // Other services. Each shape needs a vendor prefix (or, for Mailgun, the vendor's name close by) so ordinary ids do not match.
+    { id: 'slack-token', title: 'Slack token exposed', re: /\bxox[abposr]-\d{8,}-[A-Za-z0-9-]{10,}/g },
+    { id: 'slack-webhook', title: 'Slack incoming webhook URL exposed', re: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{20,}/g },
+    { id: 'sendgrid-key', title: 'SendGrid API key exposed', re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g },
+    { id: 'gitlab-token', title: 'GitLab access token exposed', re: /\bglpat-[A-Za-z0-9_-]{20,}/g },
+    { id: 'npm-token', title: 'npm access token exposed', re: /\bnpm_[A-Za-z0-9]{36}\b/g },
+    { id: 'shopify-token', title: 'Shopify access token exposed', re: /\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b/g },
+    { id: 'supabase-secret-key', title: 'Supabase secret key exposed', re: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
+    { id: 'twilio-api-key', title: 'Twilio API key exposed', re: /(?<![A-Za-z0-9_-])SK[0-9a-f]{32}(?![A-Za-z0-9_-])/g },
+    { id: 'google-oauth-secret', title: 'Google OAuth client secret exposed', re: /\bGOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])/g },
+    { id: 'mailgun-key', title: 'Mailgun API key exposed', re: /(?<=mailgun[\s\S]{0,60})(?<![A-Za-z0-9_-])key-[0-9a-f]{32}(?![A-Za-z0-9_-])/gi },
     {
         id: 'database-uri',
         title: 'Database connection string with credentials exposed',
-        re: /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?):\/\/[^\s:/@'"`<>]+:[^\s@'"`<>]+@[^\s'"`<>]+/g,
-        redact: (m) => m.replace(/(:\/\/[^:]+:)[^@]+@/, '$1****@'),
+        re: /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|mariadb|rediss?):\/\/[^\s:/@'"`<>]*:[^\s@'"`<>]+@[^\s'"`<>]+/g,
+        redact: (m) => m.replace(/(:\/\/[^:]*:)[^@]+@/, '$1****@'),
     },
     {
         id: 'private-key',
@@ -64,7 +76,7 @@ function scanText(text) {
             if (PLACEHOLDER.test(v))
                 continue;
             if (rule.id === 'database-uri') {
-                const pw = /:\/\/[^:]+:([^@]+)@/.exec(v)?.[1] ?? '';
+                const pw = /:\/\/[^:]*:([^@]+)@/.exec(v)?.[1] ?? '';
                 if (PLACEHOLDER_PASSWORDS.test(pw))
                     continue;
             }
@@ -176,6 +188,40 @@ function redactUrl(url) {
     const masked = url.replace(/([?&](?:pw|password|passwd|secret|token|access_token|api_key|apikey|session|auth)=)[^&#]+/gi, '$1[redacted]');
     return redactText(masked);
 }
+// The general rule, for services with no named rule above: a secret-sounding name given a random-looking literal. It is a
+// doubt, not a proof, so it is only ever reported as info.
+const ASSIGNMENT = /(?<![\w$.-])["']?([A-Za-z_$][\w$.-]{0,60})["']?\s*[:=]\s*(["'`])([^"'`\\\r\n\s(){}<>;,]{12,200})\2/g;
+const SECRET_NAME = /(?:password|passwd|pwd|secret|secretkey|(?:secret|private|admin|master|server)apikey|privatekey|accesstoken|authtoken|refreshtoken|bearertoken|token)$/;
+/** Names of values that look like secrets and are meant to be seen, or are not credentials. */
+const HARMLESS_NAME = /csrf|xsrf|public|publishable|sitekey|anon|recaptcha|captcha|search|analytics|tracking|design|page|next|continuation|cursor|sync|stylesheet/;
+/** Vendor libraries: their constants are not the site's secrets. */
+exports.VENDOR_SCRIPT = /(?:^|\/)(?:jquery|react|react-dom|vue|angular|lodash|moment|bootstrap|vendors?|chunk-vendors|polyfills?|gtm|gtag|analytics)(?:[.~_-][^/]*)?\.m?js$|\/(?:node_modules|vendors?)\//i;
+function looksRandom(v) {
+    if (!/[A-Za-z]/.test(v) || !/\d/.test(v) || /^(?:https?:|\/|\.|#)/i.test(v) || new Set(v).size < 8)
+        return false;
+    const counts = new Map();
+    for (const c of v)
+        counts.set(c, (counts.get(c) ?? 0) + 1);
+    let bits = 0;
+    for (const n of counts.values())
+        bits -= (n / v.length) * Math.log2(n / v.length);
+    return bits >= 3;
+}
+/** Names that hold a possible secret. Only names are returned, never values. Values a named rule reports are left to it. */
+function possibleSecrets(text) {
+    const names = new Set();
+    // Cloudflare Web Analytics puts its public site token in this attribute.
+    const code = text.replace(/data-cf-beacon=(["'])[^\r\n]*?\1/g, '');
+    for (const [, name, , value] of code.matchAll(ASSIGNMENT)) {
+        const key = name.toLowerCase().replace(/[_$.-]/g, '');
+        if (!SECRET_NAME.test(key) || HARMLESS_NAME.test(key))
+            continue;
+        if (PLACEHOLDER.test(value) || isPublicClientKey(value) || !looksRandom(value) || scanText(value).length)
+            continue;
+        names.add(name);
+    }
+    return [...names];
+}
 const REMEDIATION = 'Treat the secret as compromised: rotate/revoke it now, remove it from client-side code and build output, load it only server-side via environment variables, and purge it from git history and CI caches.';
 const checkSecrets = async (ctx) => {
     const byRule = new Map();
@@ -250,11 +296,34 @@ const checkSecrets = async (ctx) => {
             location: ctx.targetUrl,
         });
     }
+    // The site's own pages and scripts only. API responses carry session tokens by design.
+    const doubts = new Map();
+    for (const r of ctx.resources()) {
+        if (!r.body || !['document', 'script'].includes(r.resourceType) || !(0, origin_1.isFirstParty)(r.url, ctx.origin))
+            continue;
+        if (exports.VENDOR_SCRIPT.test(r.url.split('?')[0]))
+            continue;
+        const names = possibleSecrets(r.body);
+        if (!names.length)
+            continue;
+        const where = redactUrl(r.url);
+        doubts.set(where, new Set([...(doubts.get(where) ?? []), ...names]));
+    }
+    if (doubts.size) {
+        const list = [...doubts].map(([url, names]) => `${[...names].slice(0, 5).map((n) => `\`${n}\``).join(', ')} in ${url}`);
+        out.push({
+            id: 'secrets/possible-secret', category: 'secrets', severity: 'info',
+            title: 'Possible secret in page code, please check',
+            detail: `${list.slice(0, 3).join('; ')}${list.length > 3 ? ` (+${list.length - 3} more files)` : ''}. The name suggests a credential and the value looks random. Bydor cannot tell whether it is one; values are not shown.`,
+            remediation: 'Look at each named value. If it is a private credential, rotate it and move it to the server. If it is meant to be public, allow it with ignoreRules.',
+            location: [...doubts.keys()].join(' '),
+        });
+    }
     if (out.length === 0) {
         out.push({
             id: 'secrets/none', category: 'secrets', severity: 'pass',
-            title: 'No leaked secrets in loaded code, API responses, request URLs or console',
-            detail: 'Scanned scripts, inline HTML, XHR/fetch responses, outgoing URLs and console output. Public client keys (Stripe pk_live, Firebase apiKey, Supabase anon) are intentionally ignored.',
+            title: 'No leaked secrets of the kinds Bydor checks for',
+            detail: 'Scanned scripts, inline HTML, XHR/fetch responses, outgoing URLs and console output for known key formats (cloud, payment, AI, code hosting, messaging and database credentials). A key in any other format is not detected. Public client keys (Stripe pk_live, Firebase apiKey, Supabase anon) are intentionally ignored.',
             remediation: '—',
         });
     }

@@ -1,7 +1,7 @@
 import { CATEGORIES, type FailOn, type ScanResult, type Severity } from './types';
 import { redactUrl } from './checks/secrets';
 import { maskResult, maskSensitive } from './utils/phi-mask';
-import { CONTACT_URL, EARLY_ADOPTER_NOTE, evaluate, routeLabel, routeList } from './reporter';
+import { CONTACT_URL, EARLY_ADOPTER_NOTE, evaluate, routeLabel, routeList, INFO_NOTE } from './reporter';
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -50,6 +50,7 @@ function certificateBlock(result: ScanResult, target: string, when: string, fail
     <tr><th>Critical</th><th>Warning</th><th>Info</th><th>Passed</th></tr>
     <tr><td>${v.critical}</td><td>${v.warning}</td><td>${v.info}</td><td>${v.pass}</td></tr>
   </table>
+  ${v.info ? `<p class="scope">${esc(INFO_NOTE)}</p>` : ''}
   <h2>Pages covered</h2>
   <ul>${pages}${result.pages.length > 15 ? `<li>+${result.pages.length - 15} more</li>` : ''}</ul>
   <div class="sign"><span>Reviewed by</span><span>Signature</span><span>Date</span></div>
@@ -71,6 +72,7 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   const cards = groups.map((g) => `
   <section class="group">
     <h2 class="gh ${g.sev}">${LABEL[g.sev]} <span>(${g.items.length})</span></h2>
+    ${g.sev === 'info' ? `<p>${esc(INFO_NOTE)}</p>` : ''}
     ${g.items.map((f) => `
     <article class="finding ${f.severity}">
       <div class="top">

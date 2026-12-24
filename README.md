@@ -4,7 +4,8 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 
 ## What it checks
 
-- **Secrets:** server keys in loaded code and API responses, secrets or cookies logged to the console, credentials in request URLs.
+- **What the browser should not have:** [source maps, libraries with published holes, personal details in the page, trackers that ignore the US opt-out signal](#exposure-checks).
+- **Secrets:** server keys in loaded code and API responses, secrets or cookies logged to the console, credentials in request URLs ([what is and is not detected](#secret-detection)).
 - **DOM & XSS:** URL values reaching HTML or code execution sinks, unsafe script/iframe sources, `postMessage` misuse, `javascript:` links. This is high-confidence static analysis of inline and first-party scripts, not a full audit.
 - **Headers & exposure:** CSP, HSTS, framing, cookie flags, `/.env`, `/.git`, API docs.
 - **CORS & API data:** permissive CORS and unauthenticated sensitive JSON.
@@ -13,6 +14,34 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
 - **Salesforce Experience Cloud / LWC:** auto-detected, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene-auto-detected)).
 - **SAP Fiori / SAPUI5:** auto-detected unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene-auto-detected)).
+
+## Secret detection
+
+No scanner can find every secret: a secret is just text, and many keys that look secret are meant to be public. Bydor works at two levels.
+
+**Known formats (critical).** Stripe, AWS, GitHub, OpenAI, Anthropic, Hugging Face, Replicate, Groq, xAI, private keys, the Supabase service_role JWT, database URLs with a password (PostgreSQL, MongoDB, MySQL, MariaDB, Redis), and `secrets/slack-token`, `secrets/slack-webhook`, `secrets/sendgrid-key`, `secrets/gitlab-token`, `secrets/npm-token`, `secrets/shopify-token`, `secrets/supabase-secret-key`, `secrets/twilio-api-key`, `secrets/google-oauth-secret`, `secrets/mailgun-key`. A Mailgun key is only recognised with "mailgun" just before it, because `key-` followed by 32 characters is too common on its own.
+
+**Possible secrets (information only).** `secrets/possible-secret` points out a secret-sounding name (such as `clientSecret` or `dbPassword`) holding a random-looking value in the site's own pages and scripts, for services with no rule of their own. It shows the name and file, never the value.
+
+- *Why information only:* it is a doubt, not a proof. Bydor never tries a key to see whether it works, and a wrong alarm should not fail a release.
+- *Why a plain `apiKey` is not counted:* front ends commonly use that name for keys that are public by design. Qualified names such as `secretApiKey` are counted.
+- *Also skipped:* public client keys, CSRF and pagination tokens, component style tokens and analytics site tokens.
+- Turn it off with `"ignoreRules": ["secrets/possible-secret"]`.
+
+A pass means none of the above was seen in what the page loaded. It does not mean the site holds no secret.
+
+## Exposure checks
+
+These report what was seen, and say what Bydor cannot know.
+
+| Finding | Severity | What it means | What Bydor does not do |
+|---|---|---|---|
+| `headers/exposed-sourcemap` | Warning (Info if only file names) | A script's source map can be downloaded. Known secrets found only in the original source are reported as critical `secrets/*` findings | Know whether publishing it was intended. Maps on another host are not requested |
+| `dom/vulnerable-library` | Warning (Info if every listed issue is low) | A script identifies itself as a version with published vulnerabilities | Test the hole, or see a vendor's patch that kept the version number. Copies shipped by Salesforce or SAP are Info, since only the vendor can update them |
+| `headers/private-data-in-page` | Info | Next.js, Nuxt-style or JSON data in the page holds several people's email, phone or birth date, or any password hash or social security number. Values are never shown | Know what the page is meant to show (a staff directory holds contacts) |
+| `gdpr/tracker-despite-gpc` | Info | A known ad or analytics tracker still ran when the page was loaded again with Global Privacy Control, the "do not sell or share" signal | Say a law was broken. Only the entry page is checked, and not on signed-in scans |
+
+The library list is a dated copy of [Retire.js](https://github.com/RetireJS/retire.js)'s data (Apache-2.0, see `data/NOTICE`); refresh it with `node scripts/update-vulnerable-libraries.mjs`.
 
 ## Quick start
 
@@ -180,7 +209,7 @@ The checks stay **dormant** unless the page talks to an LLM (a known endpoint su
 | `ai/open-proxy` | Critical / Info | The site's own AI endpoint answered a request with no credentials and sends `Access-Control-Allow-Origin: *` (Critical: any website can spend your provider credits). Info when it is anonymous and shows no rate-limit header |
 | `ai/prompt-or-tools-exposed` | Critical / Warning | A system prompt, tool or function definitions, retrieved document chunks or vector store IDs are visible in a request the browser builds or in a response to an anonymous visitor. Critical when a response hands over the system prompt. Text is never repeated |
 | `ai/verbose-provider-error` | Warning | A response from the site's own AI endpoint carries raw upstream detail: `insufficient_quota`, `RESOURCE_EXHAUSTED`, model or deployment names, upstream URLs, request IDs or a stack trace |
-| `ai/unsafe-html-render` | Critical / Warning | A chat or response container already holds script, event handlers or `javascript:` links (Critical), or first-party code writes model output with `innerHTML`-style calls with no sanitiser nearby (Warning) |
+| `ai/unsafe-html-render` | Critical / Warning | A chat or response container already holds script, `onerror`/`onload` handlers or `javascript:` links (Critical), or first-party code writes model output with `innerHTML`-style calls with no sanitiser nearby (Warning). `onclick` and `onmouseover` are not counted, because a chat widget's own buttons and menus use them |
 | `ai/not-settled` | Info | An AI request had not answered when Bydor stopped waiting |
 | `ai/ok` | Pass | The AI checks ran and found nothing to fix |
 

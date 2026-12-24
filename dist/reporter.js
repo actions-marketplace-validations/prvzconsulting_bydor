@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CONTACT_URL = exports.EARLY_ADOPTER_NOTE = exports.MARKER = void 0;
+exports.INFO_NOTE = exports.CONTACT_URL = exports.EARLY_ADOPTER_NOTE = exports.MARKER = void 0;
 exports.evaluate = evaluate;
 exports.routeLabel = routeLabel;
 exports.routeList = routeList;
@@ -72,6 +72,8 @@ function routeList(f, target, max = 3) {
     const routes = f.routes ?? [];
     return routes.slice(0, max).map((r) => routeLabel(r, target)).join(', ') + (routes.length > max ? ` (+${routes.length - max} more)` : '');
 }
+/** Shown wherever a report has Info items, so a doubt is not read as a verdict. */
+exports.INFO_NOTE = 'Info items are for you to check. Some are only possible problems that Bydor cannot confirm. They never change the result.';
 // GitHub rejects comments over 65536 characters.
 const MAX_ROWS_CHARS = 60_000;
 function renderMarkdown(input, failOn) {
@@ -93,6 +95,7 @@ function renderMarkdown(input, failOn) {
         `**Target:** \`${(0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
             (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
         '',
+        ...(v.info ? [`> 🔵 ${exports.INFO_NOTE}`, ''] : []),
         '| Status | Area | Check | Finding | Fix |',
         '|---|---|---|---|---|',
         ...shown,

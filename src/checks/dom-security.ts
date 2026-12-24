@@ -5,7 +5,7 @@
  */
 import { parse } from 'acorn';
 import type { Check, Finding, Severity } from '../types';
-import { redactText, redactUrl } from './secrets';
+import { redactText, redactUrl, VENDOR_SCRIPT } from './secrets';
 import { withTimeout } from '../utils/async';
 
 type Node = any; // ESTree node
@@ -390,7 +390,6 @@ export function analyzeScripts(sources: ScriptSource[]): { hits: DomHit[]; skipp
   return { hits, skipped };
 }
 
-const VENDOR = /(?:^|\/)(?:jquery|react|react-dom|vue|angular|lodash|moment|bootstrap|vendors?|chunk-vendors|polyfills?|gtm|gtag|analytics)(?:[.~_-][^/]*)?\.m?js$|\/(?:node_modules|vendors?)\//i;
 const MAX_SCRIPT = 2 * 1024 * 1024;
 
 export const checkDomSecurity: Check = async (ctx) => {
@@ -413,7 +412,7 @@ export const checkDomSecurity: Check = async (ctx) => {
   for (const r of ctx.resources()) {
     if (r.resourceType !== 'script' || !r.body || r.body.length > MAX_SCRIPT) continue;
     const url = new URL(r.url);
-    if (url.origin !== ctx.origin || VENDOR.test(url.pathname)) continue;
+    if (url.origin !== ctx.origin || VENDOR_SCRIPT.test(url.pathname)) continue;
     add(redactUrl(r.url), r.body, false);
   }
 

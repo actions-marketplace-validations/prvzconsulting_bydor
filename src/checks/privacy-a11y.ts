@@ -51,6 +51,7 @@ export const checkPrivacyA11y: Check = async (ctx) => {
   const add = (id: string, severity: Finding['severity'], title: string, detail: string, remediation: string) =>
     out.push({ id, category: 'gdpr', severity, title, detail, remediation, location: ctx.targetUrl });
 
+  const gpc = ctx.visits.find((v) => v.gpcTrackers)?.gpcTrackers;
   if (trackers.size || cookies.size) {
     add('gdpr/pre-consent-tracker', 'warning', 'Ad or analytics tracking runs before consent',
       [
@@ -58,6 +59,11 @@ export const checkPrivacyA11y: Check = async (ctx) => {
         cookies.size ? `Cookies set: ${[...cookies].sort().join(', ')}` : '',
       ].filter(Boolean).join('; ') + '. Bydor never clicks a consent banner, so all of this happened before any consent.',
       'Load these only after the visitor opts in (consent manager or tag-manager consent triggers) and set no analytics or advertising cookies until then.');
+    if (gpc?.length) {
+      add('gdpr/tracker-despite-gpc', 'info', 'US privacy: trackers still ran with the opt-out signal on',
+        `With Global Privacy Control ("do not sell or share my data") switched on, the page still requested: ${[...gpc].sort().join(', ')}. This is not proof that a law was broken: the signal covers selling and sharing data, and a tracker may run in a restricted mode that Bydor cannot see.`,
+        'If you serve California or other US states that require it, check with whoever handles privacy that these tools stop selling or sharing data when the signal is present.');
+    }
   } else if (!ctx.authenticated || forcedRun) {
     add('gdpr/ok', 'pass', 'No known trackers before consent',
       'No known ad or analytics request or tracking cookie was seen before any consent interaction. Essential cookies (session, CSRF, auth, __Host-) are not flagged.', '—');

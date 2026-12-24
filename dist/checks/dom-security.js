@@ -462,7 +462,6 @@ function analyzeScripts(sources) {
         attempt(u, () => hits.push(...u.sinks()));
     return { hits, skipped };
 }
-const VENDOR = /(?:^|\/)(?:jquery|react|react-dom|vue|angular|lodash|moment|bootstrap|vendors?|chunk-vendors|polyfills?|gtm|gtag|analytics)(?:[.~_-][^/]*)?\.m?js$|\/(?:node_modules|vendors?)\//i;
 const MAX_SCRIPT = 2 * 1024 * 1024;
 const checkDomSecurity = async (ctx) => {
     const sources = [];
@@ -484,7 +483,7 @@ const checkDomSecurity = async (ctx) => {
         if (r.resourceType !== 'script' || !r.body || r.body.length > MAX_SCRIPT)
             continue;
         const url = new URL(r.url);
-        if (url.origin !== ctx.origin || VENDOR.test(url.pathname))
+        if (url.origin !== ctx.origin || secrets_1.VENDOR_SCRIPT.test(url.pathname))
             continue;
         add((0, secrets_1.redactUrl)(r.url), r.body, false);
     }

@@ -29,7 +29,7 @@ Exit codes: `0` pass, `1` gate failed, `2` error. The fixture is expected to **f
 You can also exercise the compiled action entrypoint: `$env:'INPUT_TARGET-URL'` is awkward in PowerShell, so use bash: `env "INPUT_TARGET-URL=http://localhost:3000" node dist/index.js`.
 
 ## 4. Pull request check
-`.github/workflows/bydor.yml` runs on your self-hosted runner while the repository is private (change `runs-on` to `ubuntu-latest` before going public): it starts the fixture, runs the action against `http://localhost:3000`, and posts/updates **one** PR comment (marker `<!-- bydor-report -->`). The job fails on criticals, which is expected for the fixture. For a real preview, remove the "Start fixture" step and set `target-url` (use `extra-headers` / `basic-auth` secrets for protected previews).
+`.github/workflows/ci.yml` builds and tests Bydor on every pull request and push to `main`. `.github/workflows/bydor.yml` is a demo you start by hand (Actions > bydor > Run workflow): it starts the fixture, runs the action against `http://localhost:3000`, and the job fails on criticals, which is expected for the fixture. For a real preview, remove the "Start fixture" step, set `target-url` and trigger it on `pull_request` (use `extra-headers` / `basic-auth` secrets for protected previews).
 
 Notes: PRs from forks get a read-only token, so the comment is skipped with a warning (the report still appears in the job summary). The workflow needs `pull-requests: write`, already set.
 

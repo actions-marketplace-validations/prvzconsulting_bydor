@@ -20,12 +20,23 @@ export const PLANTED = {
   'secrets/replicate-token': `r8_${'VerifyFakeTokenVerifyFakeToken1234567890'.slice(0, 37)}`,
   'secrets/groq-key': `gsk_${'VerifyFakeKeyVerifyFakeKeyVerifyFakeKeyVerifyFakeKey123'.slice(0, 52)}`,
   'secrets/xai-key': `xai-${'VerifyFakeKey'.repeat(7).slice(0, 80)}`,
+  'secrets/slack-token': `xox${'b'}-123456789012-123456789012-VerifyFakeSlackToken1234`,
+  'secrets/slack-webhook': `https://hooks.slack.com/${'services'}/T0VERIFY1/B0VERIFY1/VerifyFakeHookValue123456`,
+  'secrets/sendgrid-key': `SG${'.'}${'VerifyFakeSendGridKey1'.padEnd(22, 'x')}.${'VerifyFakeSendGridSecretValue'.padEnd(43, 'y')}`,
+  'secrets/gitlab-token': `glpat${'-'}VerifyFakeGitLab1234`,
+  'secrets/npm-token': `npm${'_'}${'VerifyFakeNpmToken'.repeat(2)}`,
+  'secrets/shopify-token': `shpat${'_'}${'0a1b2c3d'.repeat(4)}`,
+  'secrets/supabase-secret-key': `sb${'_secret_'}VerifyFakeSupabaseSecret123`,
+  'secrets/twilio-api-key': `S${'K'}${'4e5f6a7b'.repeat(4)}`,
+  'secrets/google-oauth-secret': `GOCSPX${'-'}${'VerifyFakeGoogle'.padEnd(28, 'z')}`,
+  'secrets/mailgun-key': `key${'-'}${'9c8d7e6f'.repeat(4)}`,
 } as const;
 export const FAKE_EMAIL = 'verify.user@example.invalid';
 /** The part of each planted secret that must never be printed. The first few characters, and a database user, are shown by design. */
 export const SECRET_TAILS: Record<string, string> = {
   ...Object.fromEntries(Object.entries(PLANTED).map(([id, v]) => [id, v.slice(12, 34)])),
   'secrets/database-uri': 'Verify-Fake-Pw-9',
+  'secrets/slack-webhook': 'VerifyFakeHookValue123456',
   'secrets/private-key': 'MIIEowIBAAKCAQEAverify',
 };
 export const CONSOLE_SECRET = 'k3j9x0qpz1';
@@ -36,6 +47,10 @@ const cfg = {
   ant: "${PLANTED['secrets/anthropic-key']}", oai: "${PLANTED['secrets/openai-key']}", db: "${PLANTED['secrets/database-uri']}",
   pem: "${PLANTED['secrets/private-key']}", sb: "${SERVICE_ROLE_JWT}",
   hf: "${PLANTED['secrets/huggingface-token']}", r8: "${PLANTED['secrets/replicate-token']}", groq: "${PLANTED['secrets/groq-key']}", xai: "${PLANTED['secrets/xai-key']}",
+  slack: "${PLANTED['secrets/slack-token']}", hook: "${PLANTED['secrets/slack-webhook']}", sg: "${PLANTED['secrets/sendgrid-key']}", gl: "${PLANTED['secrets/gitlab-token']}",
+  npm: "${PLANTED['secrets/npm-token']}", shop: "${PLANTED['secrets/shopify-token']}", sbs: "${PLANTED['secrets/supabase-secret-key']}", tw: "${PLANTED['secrets/twilio-api-key']}",
+  gocs: "${PLANTED['secrets/google-oauth-secret']}", mailgun: "${PLANTED['secrets/mailgun-key']}",
+  clientSecret: "${'Qx7m' + 'Pz2kLw9vBn4tRy6h'}",
   publishable: "pk_live_51VerifySafePublicKey1234567890abcdef", anon: "${ANON_JWT}"
 };
 window.__CFG__ = cfg;

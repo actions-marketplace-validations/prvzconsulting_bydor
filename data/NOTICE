@@ -1,0 +1,4 @@
+vulnerable-libraries.json is a trimmed copy of the vulnerability repository of Retire.js
+(https://github.com/RetireJS/retire.js), copyright Erlend Oftedal and contributors,
+licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+It was changed: only version detection patterns, version ranges, severity and one identifier are kept.
