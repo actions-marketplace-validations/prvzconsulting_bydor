@@ -19,7 +19,7 @@ import { checkAiHygiene, prepareAi } from './checks/ai-hygiene';
 import { maskFinding, maskSensitive } from './utils/phi-mask';
 import { withTimeout } from './utils/async';
 import { isSameOrigin } from './utils/origin';
-import { assertPublicUrl, installNetworkGuard } from './utils/network-guard';
+import { assertPublicUrl, guardedFetch, GUARD_BROWSER_ARGS, startNetworkGuard, type GuardOptions, type NetworkGuard } from './utils/network-guard';
 import { scopeHeaders } from './utils/origin-headers';
 import { createProber, CREDENTIAL_HEADER } from './utils/probe';
 
@@ -41,8 +41,10 @@ export interface ScanOptions {
   framework?: Framework;
   /** Hard limit for the whole scan. Default 5 minutes plus 1 minute per page. */
   deadlineMs?: number;
-  /** Refuse targets, and block browser requests, that resolve to private, loopback or link-local addresses (SSRF guard for web UIs). */
+  /** Refuse targets, and every connection, that resolve to private, loopback or link-local addresses (SSRF guard for web UIs). */
   blockPrivateNetworks?: boolean;
+  /** Tests only: how the guard resolves and reaches names. */
+  networkGuard?: GuardOptions;
   /** Quick mode for development: desktop viewport only, and a 5s ceiling on every wait for a stalled request or spinner. */
   fast?: boolean;
 }
@@ -273,17 +275,18 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
   // Fast mode: nothing waits longer than this for a request or spinner that is not finishing.
   const stallMs = opts.fast ? 5_000 : undefined;
   const idleMs = opts.fast ? 5_000 : 8_000;
-  if (opts.blockPrivateNetworks) await assertPublicUrl(opts.targetUrl);
+  if (opts.blockPrivateNetworks) await assertPublicUrl(opts.targetUrl, opts.networkGuard?.resolve);
+  const safeFetch = opts.blockPrivateNetworks ? guardedFetch(opts.networkGuard) : undefined;
   const origin = new URL(opts.targetUrl).origin;
   const authHeader: Record<string, string> = opts.basicAuth
     ? { authorization:'Basic ' + Buffer.from(`${opts.basicAuth.username}:${opts.basicAuth.password}`).toString('base64') }
     : ({} as Record<string, string>);
   // Extra headers / credentials are only ever sent to the target origin, never to third parties.
   const sameOriginHeaders: Record<string, string> = { ...opts.extraHeaders };
-  const prober = createProber({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal });
+  const prober = createProber({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal, fetch: safeFetch });
 
   // Loaded before the browser starts, so a bad document fails fast.
-  const openapi = opts.openapi ? await loadSpec(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin)) : undefined;
+  const openapi = opts.openapi ? await loadSpec(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin), safeFetch) : undefined;
   const hasCredentials = !!opts.basicAuth || Object.keys(sameOriginHeaders).some((k) => CREDENTIAL_HEADER.test(k));
 
   const makeContext = (site: ScanContext['origin'], visits: Visit[], targetUrl: string): ScanContext => ({
@@ -299,7 +302,9 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     probe: prober(site),
   });
 
-  const browser = await chromium.launch({ headless: true });
+  let guard: NetworkGuard | undefined;
+  if (opts.blockPrivateNetworks) guard = await startNetworkGuard(opts.networkGuard);
+  const browser = await chromium.launch({ headless: true, args: guard ? GUARD_BROWSER_ARGS : [] }).catch(async (e) => { await guard?.close(); throw e; });
   const stop = () => void browser.close().catch(() => {});
   signal.addEventListener('abort', stop);
   try {
@@ -317,10 +322,10 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
         serviceWorkers: 'block',
         acceptDownloads: false,
         storageState: state,
+        proxy: guard && { server: guard.server },
       }).catch(() => { throw new Error('The auth state could not be loaded into the browser (check the cookie entries).'); });
       // tsx/esbuild may inject a __name helper into page.evaluate callbacks; define it in the page.
       await context.addInitScript('window.__name = window.__name || ((f) => f);');
-      if (opts.blockPrivateNetworks) await installNetworkGuard(context);
       contexts.push(context);
       // Sign in once, then hand the session to the other viewport.
       if (opts.auth?.login && contexts.length === 1) {
@@ -411,6 +416,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
   } finally {
     signal.removeEventListener('abort', stop);
     await withTimeout(browser.close(), 15_000).catch(() => {});
+    await guard?.close();
   }
 }
 

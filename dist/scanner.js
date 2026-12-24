@@ -253,16 +253,17 @@ async function scan(opts, secrets, signal) {
     const stallMs = opts.fast ? 5_000 : undefined;
     const idleMs = opts.fast ? 5_000 : 8_000;
     if (opts.blockPrivateNetworks)
-        await (0, network_guard_1.assertPublicUrl)(opts.targetUrl);
+        await (0, network_guard_1.assertPublicUrl)(opts.targetUrl, opts.networkGuard?.resolve);
+    const safeFetch = opts.blockPrivateNetworks ? (0, network_guard_1.guardedFetch)(opts.networkGuard) : undefined;
     const origin = new URL(opts.targetUrl).origin;
     const authHeader = opts.basicAuth
         ? { authorization: 'Basic ' + Buffer.from(`${opts.basicAuth.username}:${opts.basicAuth.password}`).toString('base64') }
         : {};
     // Extra headers / credentials are only ever sent to the target origin, never to third parties.
     const sameOriginHeaders = { ...opts.extraHeaders };
-    const prober = (0, probe_1.createProber)({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal });
+    const prober = (0, probe_1.createProber)({ targetOrigin: origin, extraHeaders: sameOriginHeaders, authHeader, signal, fetch: safeFetch });
     // Loaded before the browser starts, so a bad document fails fast.
-    const openapi = opts.openapi ? await (0, api_qa_1.loadSpec)(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin)) : undefined;
+    const openapi = opts.openapi ? await (0, api_qa_1.loadSpec)(opts.openapi, origin, { ...sameOriginHeaders, ...authHeader }, prober(origin), safeFetch) : undefined;
     const hasCredentials = !!opts.basicAuth || Object.keys(sameOriginHeaders).some((k) => probe_1.CREDENTIAL_HEADER.test(k));
     const makeContext = (site, visits, targetUrl) => ({
         targetUrl,
@@ -276,7 +277,10 @@ async function scan(opts, secrets, signal) {
         hasCredentials: hasCredentials && site === origin,
         probe: prober(site),
     });
-    const browser = await playwright_1.chromium.launch({ headless: true });
+    let guard;
+    if (opts.blockPrivateNetworks)
+        guard = await (0, network_guard_1.startNetworkGuard)(opts.networkGuard);
+    const browser = await playwright_1.chromium.launch({ headless: true, args: guard ? network_guard_1.GUARD_BROWSER_ARGS : [] }).catch(async (e) => { await guard?.close(); throw e; });
     const stop = () => void browser.close().catch(() => { });
     signal.addEventListener('abort', stop);
     try {
@@ -294,11 +298,10 @@ async function scan(opts, secrets, signal) {
                 serviceWorkers: 'block',
                 acceptDownloads: false,
                 storageState: state,
+                proxy: guard && { server: guard.server },
             }).catch(() => { throw new Error('The auth state could not be loaded into the browser (check the cookie entries).'); });
             // tsx/esbuild may inject a __name helper into page.evaluate callbacks; define it in the page.
             await context.addInitScript('window.__name = window.__name || ((f) => f);');
-            if (opts.blockPrivateNetworks)
-                await (0, network_guard_1.installNetworkGuard)(context);
             contexts.push(context);
             // Sign in once, then hand the session to the other viewport.
             if (opts.auth?.login && contexts.length === 1) {
@@ -398,6 +401,7 @@ async function scan(opts, secrets, signal) {
     finally {
         signal.removeEventListener('abort', stop);
         await (0, async_1.withTimeout)(browser.close(), 15_000).catch(() => { });
+        await guard?.close();
     }
 }
 async function captureResponse(resp, viewport) {

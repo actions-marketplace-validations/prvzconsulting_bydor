@@ -31,7 +31,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
                            pci    PCI-DSS v4.0 checkout hygiene     hipaa  HIPAA portal hygiene + PHI masking
                            gdpr   pre-consent trackers (passive)    a11y   WCAG 2.0/2.1/2.2 A+AA via axe-core
   --fast                 Quick check: desktop viewport only, 5s ceiling on stalled waits (for development)
-  --block-private-networks  Refuse targets, and block page requests, on private/loopback/link-local addresses
+  --block-private-networks  Refuse targets, and block every connection, on private/loopback/link-local addresses
   --report-json <file>   Write the web-UI report (plain summary, how-to-fix steps and a snippet on every finding)
   --framework <mode>     auto (default) | fiori | salesforce | ai. SAP Fiori / SAPUI5 and Salesforce Experience Cloud
                          checks run automatically when the framework is detected; a name forces that one.
