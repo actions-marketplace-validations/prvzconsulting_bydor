@@ -59,6 +59,37 @@ function certificateBlock(result: ScanResult, target: string, when: string, fail
 </section>`;
 }
 
+/** Addresses named in full under one finding before the rest are given by their number in the list at the end. */
+const NAMED_PAGES = 3;
+const LONG_URL = 120;
+
+const shortUrls = (text: string) => text.replace(/https?:\/\/[^\s'"<>)]+/g, (u) => (u.length > LONG_URL ? `${u.slice(0, LONG_URL - 30)}…${u.slice(-29)}` : u));
+const shortPath = (path: string) => (path.length > 90 ? `${path.slice(0, 60)}…${path.slice(-29)}` : path);
+
+/** 1, 2, 3, 7 -> "1-3, 7" */
+function ranges(numbers: number[]): string {
+  const out: string[] = [];
+  const sorted = [...numbers].sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length; i++) {
+    const from = sorted[i];
+    while (sorted[i + 1] === sorted[i] + 1) i++;
+    out.push(sorted[i] === from ? `${from}` : `${from}-${sorted[i]}`);
+  }
+  return out.join(', ');
+}
+
+/** A few addresses as examples, then every page by number. Undefined when the list is short or holds something not scanned. */
+function pageSummary(labels: string[], numberOf: Map<string, number>): string | undefined {
+  if (labels.length <= NAMED_PAGES || !labels.every((l) => numberOf.has(l))) return undefined;
+  return `${labels.length} pages, such as ${labels.slice(0, NAMED_PAGES).map(shortPath).join(', ')} (page numbers ${ranges(labels.map((l) => numberOf.get(l)!))}, listed at the end)`;
+}
+
+const compactEvidence = (detail: string, numberOf: Map<string, number>) => detail.split('\n').map((line) => {
+  const m = /^(\s*(?:Found on: |\(\+\d+ more, on ))(.*?)(\)?)$/.exec(line);
+  const summary = m && pageSummary(m[2].split(', '), numberOf);
+  return summary ? `${m[1]}${summary}${m[3]}` : shortUrls(line);
+}).join('\n');
+
 export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn: FailOn, options: ReportOptions = {}): string {
   // The PDF certificate is rendered from this HTML, so masking here covers both.
   const result = maskResult(input);
@@ -66,6 +97,11 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   const v = evaluate(result.findings, failOn);
   const verdict = v.failed ? 'FAIL' : 'PASS';
   const when = new Date();
+  const labels = result.pages.map((p) => routeLabel(p, result.targetUrl));
+  const numberOf = new Map(labels.map((l, i) => [l, i + 1]));
+  let numbered = false;
+  const compact = (text: string | undefined) => { if (text?.includes('listed at the end')) numbered = true; return text; };
+  const routes = (f: ScanResult['findings'][number]) => compact(pageSummary((f.routes ?? []).map((r) => routeLabel(r, result.targetUrl)), numberOf)) ?? routeList(f, result.targetUrl, 8);
   const groups = ORDER.map((sev) => ({ sev, items: result.findings.filter((f) => f.severity === sev).sort((a, b) => a.id.localeCompare(b.id)) }))
     .filter((g) => g.items.length > 0);
 
@@ -82,8 +118,8 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
       </div>
       <h3>${esc(f.title)}</h3>
       <dl>
-        ${result.pages.length > 1 ? `<dt>Route</dt><dd>${esc(routeList(f, result.targetUrl, 8))}</dd>` : ''}
-        <dt>Evidence</dt><dd>${esc(f.detail)}</dd>
+        ${result.pages.length > 1 ? `<dt>Route</dt><dd>${esc(routes(f))}</dd>` : ''}
+        <dt>Evidence</dt><dd>${esc(compact(compactEvidence(f.detail, numberOf))!)}</dd>
         ${f.severity === 'pass' ? '' : `<dt>How to fix</dt><dd>${esc(f.remediation)}</dd>`}
       </dl>
     </article>`).join('')}
@@ -125,7 +161,8 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   .rid { margin-left:auto; background:var(--bg); padding:2px 6px; border-radius:4px; color:var(--ink); }
   h3 { margin:8px 0 6px; font-size:16px; }
   dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 12px; font-size:14px; }
-  dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; }
+  dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
+  .pages { font-size:12.5px; word-break:break-all; }
   footer { margin-top:32px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; }
   @media (max-width:700px) { .cards { grid-template-columns:repeat(2,1fr); } header { flex-direction:column; } .actions { text-align:left; } }
   .cert { display:none; }
@@ -173,6 +210,7 @@ ${options.certificate ? certificateBlock(result, target, when.toISOString().repl
 </div>
 <p class="summary">${riskSummary(v.critical, v.warning, v.failed)}${result.ignoredCount ? ` <i>(${result.ignoredCount} finding${result.ignoredCount === 1 ? '' : 's'} suppressed by the team allowlist.)</i>` : ''}</p>
 ${cards}
+${numbered ? `<section class="group"><h2 class="gh">Pages by number <span>(${labels.length})</span></h2><ol class="pages">${labels.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></section>` : ""}
 <footer>Bydor ran as an outside-in, black-box check against the target URL only. It did not access your source code, repository or infrastructure, and it sends no telemetry or analytics anywhere. This report is a single offline file with no external resources; secrets shown above are redacted.<br>${FOOTER_LINK}</footer>
 </div></body></html>
 `;

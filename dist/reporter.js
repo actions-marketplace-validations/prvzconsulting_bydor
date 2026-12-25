@@ -57,7 +57,9 @@ function evaluate(findings, failOn) {
     const failed = failOn === 'none' ? false : failOn === 'warning' ? critical + warning > 0 : critical > 0;
     return { critical, warning, info, pass, failed };
 }
-const cell = (s) => s.replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|');
+/** Text quoted from a scanned page must not become HTML or notify someone in a GitHub comment. Code spans are left as written. */
+const inert = (s) => s.split(/(`[^`\n]*`)/).map((part, i) => (i % 2 ? part : part.replace(/</g, '&lt;').replace(/@(?=\w)/g, '@\u200b'))).join('');
+const cell = (s) => inert(s).replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|');
 /** Path for same-origin pages, full URL otherwise. */
 function routeLabel(url, target) {
     try {

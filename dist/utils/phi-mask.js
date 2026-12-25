@@ -29,11 +29,13 @@ function luhnValid(digits) {
     }
     return sum % 10 === 0;
 }
-/** Masks card numbers (Luhn-valid, 13-19 digits). */
+/** How card numbers of the known networks start, and how long they are. Timestamps and account IDs often pass Luhn alone. */
+const CARD_SHAPE = /^(?:4\d{12,18}|[2356]\d{13,18})$/;
+/** Masks card numbers (a known network's shape and Luhn-valid). */
 function maskPan(text) {
     return text.replace(PAN_CANDIDATE, (m) => {
         const digits = m.replace(/[ -]/g, '');
-        return digits.length >= 13 && digits.length <= 19 && luhnValid(digits) ? exports.PAN_TOKEN : m;
+        return CARD_SHAPE.test(digits) && luhnValid(digits) ? exports.PAN_TOKEN : m;
     });
 }
 /** True when the text holds an SSN-shaped value. */

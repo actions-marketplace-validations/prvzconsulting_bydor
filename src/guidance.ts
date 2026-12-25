@@ -129,13 +129,17 @@ const CODEBOOK: [RegExp, Guidance][] = [
   [/^ai\/(not-settled|ok)$/, NOTHING('The AI checks finished, or an open stream was left alone.')],
 ];
 
+const UNCHECKED_IMAGE = g('A picture hosted on another site could not be checked. It may well show for your visitors.', ['Open your page in a normal browser and look for the picture.', 'If it is missing, fix the link on your page.', 'To stop depending on the other site, host your own copy if you have the right to.'], 'html', '<img src="/images/camera.jpg" alt="Instant camera">');
+
 /** True when this finding ID has real guidance (not the generic fallback). Used by verify:coverage. */
 export const hasSpecificGuidance = (id: string): boolean => CODEBOOK.some(([re]) => re.test(id));
 
 const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean).slice(0, 4);
 
 /** Guidance for a finding. Falls back to its own remediation text, so every finding always gets all three parts. */
-export function guidanceFor(f: Pick<Finding, 'id' | 'title' | 'detail' | 'remediation'>): Guidance {
+export function guidanceFor(f: Pick<Finding, 'id' | 'title' | 'detail' | 'remediation'> & Partial<Pick<Finding, 'severity'>>): Guidance {
+  // An image another site refused to give the scanner may be fine for visitors, so it is not called broken.
+  if (f.severity === 'info' && /^layout\/broken-images-/.test(f.id)) return UNCHECKED_IMAGE;
   const hit = CODEBOOK.find(([re]) => re.test(f.id));
   if (hit) return hit[1];
   const steps = sentences(f.remediation);

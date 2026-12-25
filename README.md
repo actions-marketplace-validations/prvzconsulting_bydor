@@ -13,6 +13,7 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images, console and 5xx errors.
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
 - **Salesforce Experience Cloud / LWC:** auto-detected, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene-auto-detected)).
+- **AI / LLM integrations:** auto-detected, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene-auto-detected)).
 - **SAP Fiori / SAPUI5:** auto-detected unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene-auto-detected)).
 
 ## Secret detection
@@ -105,7 +106,7 @@ npm run test:local -- https://staging.example.com --compliance none     # no com
 npm run test:local -- https://erp.example.com --framework fiori         # force the SAP Fiori / UI5 checks
 ```
 
-`--compliance` (Action input `compliance`) takes `auto` (default), `none`, or a comma list of `pci`, `hipaa`, `gdpr`, `a11y`. With `auto`, every module runs and decides from the page whether it applies (checkout route, patient portal route, and so on). A named list runs only those modules and treats **every** page as in scope. `--framework` (input `framework`) is `auto`, `fiori` or `salesforce`: `auto` runs each framework's checks only when it is detected, and a name forces that one.
+`--compliance` (Action input `compliance`) takes `auto` (default), `none`, or a comma list of `pci`, `hipaa`, `gdpr`, `a11y`. With `auto`, every module runs and decides from the page whether it applies (checkout route, patient portal route, and so on). A named list runs only those modules and treats **every** page as in scope. `--framework` (input `framework`) is `auto`, `fiori`, `salesforce` or `ai`: `auto` runs each framework's checks only when it is detected, and a name forces that one.
 
 | Finding | Severity | When |
 |---|---|---|
@@ -121,7 +122,7 @@ npm run test:local -- https://erp.example.com --framework fiori         # force 
 
 **The GDPR check is passive.** Bydor never clicks a consent banner, so everything it sees ran before consent. It cannot test what happens after a visitor accepts or rejects, or detect dark patterns. A tool that drives the consent flow (for example [gdpr-cookie-scanner](https://github.com/Slashgear/gdpr-cookie-scanner)) complements it. Google Analytics before consent is a warning because Consent Mode can send cookieless pings; silence it with `ignoreRules` if that is your set-up.
 
-**WCAG.** Accessibility uses [axe-core](https://github.com/dequelabs/axe-core) through `@axe-core/playwright`, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. It runs on the settled desktop page, before the layout check scrolls it. Automated tools find only part of WCAG; a pass does not mean the page conforms.
+**WCAG.** Accessibility uses [axe-core](https://github.com/dequelabs/axe-core) through `@axe-core/playwright`, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. It runs on the settled desktop page, before the layout check scrolls it. One adjustment to axe: a label mismatch (WCAG 2.5.3) is not reported when the only difference is a symbol used as an icon, such as a button showing "▲ 1" and named "Upvote (1 votes)". Accessibility evidence names each element by what is on screen. It quotes the text of links and buttons, except on a signed-in scan or one run with `--compliance hipaa`, where it gives the selector instead. Automated tools find only part of WCAG; a pass does not mean the page conforms.
 
 **PHI and card masking.** Whatever a check produces, patient identifiers and card numbers are masked before they reach a log line, the PR comment, job summary, HTML report, PDF certificate or any webhook: SSNs, `ssn=`/`mrn=`/`dob=`-style values become `[REDACTED-PHI]`, and Luhn-valid 13-19 digit card numbers become `[REDACTED-PAN]`. Masking is a safety net on top of the checks, which already report names, not values.
 
@@ -251,9 +252,13 @@ Options: `--scenario a,b` runs only those scenarios; `--list` lists them; `--jso
 
 A few checks (HSTS on https, third-party trackers, CORS with secrets, payment mixed content) need an https or third-party host. Those scenarios call the check directly with a fake page context, as the unit tests do, and say so in their description. Run `verify:all` before a release; if `verify:coverage` fails after you add a finding ID, add it to `scripts/verify/registry.ts` and give it a scenario.
 
+## Executive report
+
+A second report for whoever decides about the release and is not a developer: the decision first, then each issue with its impact, next step, who usually fixes it and where it was seen. CLI: `--executive report.html` (or `report.pdf`), with `--run-by "Name"`. Action: `executive-report`, and `run-by` (default: the GitHub user). The same data is the `executive` section of the `--report-json` file. It does not replace the technical reports. It states no costs, deadlines or named owners, because a scan cannot know them.
+
 ## Multi-page scans
 
-`--max-pages <n>` follows same-origin links from the entry page and scans up to `n` pages, one at a time. Every finding lists the route it occurred on. The default is 1, which keeps PR checks fast.
+`--max-pages <n>` follows same-origin links from the entry page and scans up to `n` pages, one at a time. Every finding lists the routes it occurred on. The same problem on several pages is reported once, with each piece of evidence followed by the pages it was found on, and with separate fixes listed apart when pages need different changes, and a layout result that reads the same on desktop and mobile is reported once for both. The default is 1, which keeps PR checks fast.
 
 The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered.
 

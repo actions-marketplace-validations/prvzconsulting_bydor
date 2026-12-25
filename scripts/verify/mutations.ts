@@ -55,7 +55,7 @@ export const MUTANTS: Mutant[] = [
   M('core', 'cors-session-counts-as-anonymous', 'src/checks/cors.ts', "if (hasAuth(r) || r.status < 200", 'if (r.status < 200', ['unauth-api', 'bad-site'], 'a signed-in API call is reported as an anonymous leak'),
   M('core', 'ssn-mask-broken', 'src/utils/phi-mask.ts', '\\d{3}-\\d{2}-\\d{4}(?![\\d-])/g', '\\d{3}-\\d{2}-\\d{5}(?![\\d-])/g', ['reports', 'hipaa-phi'], 'SSNs are no longer masked'),
   M('core', 'report-mask-skipped', 'src/reporter.ts', 'const result = maskResult(input);', 'const result = input;', ['reports', 'cli'], 'reports are written without masking'),
-  M('core', 'axe-reports-nothing', 'src/checks/wcag.ts', 'return violationsToFindings(results.violations as unknown as AxeViolation[], ctx.targetUrl);', 'return violationsToFindings([], ctx.targetUrl);', ['bad-site'], 'accessibility violations are dropped'),
+  M('core', 'axe-reports-nothing', 'src/checks/wcag.ts', 'return violationsToFindings(await describeElements(visit.page, violations, quote), ctx.targetUrl);', 'return violationsToFindings([], ctx.targetUrl);', ['bad-site'], 'accessibility violations are dropped'),
   M('core', 'crawl-leaves-site', 'src/crawler.ts', "u.origin !== origin ||", 'false ||', ['bad-site'], 'the crawler follows links to other sites'),
   M('core', 'page-budget-ignored', 'src/scanner.ts', 'used < maxPages; url = frontier.next()', 'used < maxPages + 50; url = frontier.next()', ['bad-site'], 'maxPages is not honoured'),
   M('core', 'spec-endpoint-never-exposed', 'src/checks/api-qa.ts', 'const exposed = declared ||', 'const exposed = false &&', ['api-qa'], 'an unauthenticated documented endpoint is not reported'),

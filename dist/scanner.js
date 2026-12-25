@@ -6,6 +6,7 @@ exports.mergeFindings = mergeFindings;
 exports.runScan = runScan;
 const playwright_1 = require("playwright");
 const types_1 = require("./types");
+const titles_1 = require("./utils/titles");
 const config_1 = require("./config");
 const auth_1 = require("./auth");
 const crawler_1 = require("./crawler");
@@ -116,18 +117,142 @@ async function runChecks(checks, ctx) {
     }
     return all;
 }
-/** Collapses identical results from several pages into one finding that lists its routes. */
-function mergeFindings(findings) {
-    const merged = new Map();
-    for (const f of findings) {
-        const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, f.title, f.detail]);
-        const prev = merged.get(key);
-        if (!prev)
-            merged.set(key, { ...f, routes: [...(f.routes ?? [])] });
-        else
-            prev.routes = [...new Set([...(prev.routes ?? []), ...(f.routes ?? [])])];
+/** Differing evidence listed on one grouped finding before the rest are only counted. */
+const MAX_DETAILS = 10;
+const unique = (items) => [...new Set(items)];
+const pathLabel = (route) => { try {
+    const u = new URL(route);
+    return u.pathname + u.search;
+}
+catch {
+    return route;
+} };
+/** Layout runs once per viewport. A mobile result that says exactly what the desktop one says is folded into it. */
+function mergeViewports(findings) {
+    const same = (a, b) => a.severity === b.severity && a.detail === b.detail && [...(a.routes ?? [])].sort().join(' ') === [...(b.routes ?? [])].sort().join(' ');
+    const out = [...findings];
+    for (const mobile of findings) {
+        if (mobile.severity === 'pass' || !/^layout\/.+-mobile$/.test(mobile.id))
+            continue;
+        const id = mobile.id.replace(/-mobile$/, '-desktop');
+        const at = out.findIndex((f) => f.id === id && same(f, mobile) && mobile.title.replace(/mobile \d+x\d+/, '') === f.title.replace(/desktop \d+x\d+/, ''));
+        if (at < 0)
+            continue;
+        const viewport = /mobile \d+x\d+/.exec(mobile.title)?.[0];
+        if (!viewport)
+            continue;
+        out[at] = { ...out[at], title: `${out[at].title} and ${viewport}`, location: unique([out[at].location, mobile.location].filter((l) => !!l)).join(' ') || undefined };
+        out.splice(out.indexOf(mobile), 1);
     }
-    return [...merged.values()];
+    return out;
+}
+const AXE_DETAIL = /^([^\n]*rule `[^`]+` \([a-z]+\)), \d+ element\(s\)\. Guidance: (\S+)\n(• .*)$/is;
+const FIX = '. Fix: ';
+/** Every page is written out, so a reader can match a problem to the page without guessing what "and 2 more" hides. */
+const pagesLine = (routes, pages) => routes.length === pages ? `Found on all ${pages} pages scanned.` : `Found on: ${routes.map(pathLabel).join(', ')}`;
+/**
+ * Accessibility evidence arranged by fix: each fix is said once, with the problems it solves under it and the pages each
+ * problem is on. Problems that need different changes stay apart.
+ */
+function axeDetail(group, pages) {
+    const parsed = group.map((f) => ({ match: AXE_DETAIL.exec(f.detail), routes: f.routes ?? [] }));
+    if (!parsed.every((p) => p.match && p.match[1] === parsed[0].match[1]))
+        return undefined;
+    const fixes = new Map();
+    const more = [];
+    for (const p of parsed) {
+        for (const line of p.match[3].split('\n')) {
+            const at = line.lastIndexOf(FIX);
+            if (!line.startsWith('• ') || at < 0) {
+                if (line.startsWith('(+'))
+                    more.push('(Some pages have further elements that are not listed.)');
+                continue;
+            }
+            const problem = line.slice(2, at), fix = line.slice(at + FIX.length);
+            const problems = fixes.get(fix) ?? new Map();
+            problems.set(problem, unique([...(problems.get(problem) ?? []), ...p.routes]));
+            fixes.set(fix, problems);
+        }
+    }
+    const blocks = [...fixes].map(([fix, problems], i) => [
+        `Fix ${i + 1}: ${fix}`,
+        ...[...problems].map(([problem, routes]) => `• ${problem}.${pages > 1 && routes.length ? `\n  ${pagesLine(routes, pages)}` : ''}`),
+    ].join('\n'));
+    return [`${parsed[0].match[1]}. Guidance: ${parsed[0].match[2]}`, ...blocks, ...(more.length ? [unique(more).join('\n')] : [])].join('\n\n');
+}
+/**
+ * The evidence of one finding with, under each piece of it, the pages it was seen on. Where one fix serves them all it is
+ * left to "How to fix"; where pages need different changes, each fix is stated with its own evidence and pages.
+ */
+function groupedDetail(group, pages) {
+    const fixes = unique(group.map((f) => f.remediation));
+    const block = (members, bullet) => {
+        const details = unique(members.map((f) => f.detail));
+        const lines = details.slice(0, MAX_DETAILS).map((detail) => {
+            const routes = unique(members.filter((f) => f.detail === detail).flatMap((f) => f.routes ?? []));
+            const mark = bullet || details.length > 1 ? '• ' : '';
+            return `${mark}${detail}${pages > 1 && routes.length ? `\n${mark && '  '}${pagesLine(routes, pages)}` : ''}`;
+        });
+        const rest = details.slice(MAX_DETAILS);
+        if (rest.length) {
+            const routes = unique(members.filter((f) => rest.includes(f.detail)).flatMap((f) => f.routes ?? []));
+            lines.push(`(+${rest.length} more${pages > 1 && routes.length ? `, on ${routes.map(pathLabel).join(', ')}` : ''})`);
+        }
+        return lines.join('\n');
+    };
+    if (fixes.length === 1)
+        return { detail: block(group, false), severalFixes: false };
+    return { detail: fixes.map((fix, i) => `Fix ${i + 1}: ${fix}\n${block(group.filter((f) => f.remediation === fix), true)}`).join('\n\n'), severalFixes: true };
+}
+/**
+ * Some messages quote the address of the page they happened on, or count that page's elements, which would make the same
+ * problem read differently on every page of a large site. Both are taken out before findings are compared.
+ */
+function withoutOwnAddress(f) {
+    let detail = f.detail;
+    for (const route of f.routes ?? []) {
+        const exact = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        detail = detail.replace(new RegExp(`${exact}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
+    }
+    if (f.id === 'a11y/wcag-summary')
+        detail = detail.replace(/\d+ (moderate|minor) element\(s\)/g, '$1 elements');
+    return detail === f.detail ? f : { ...f, detail };
+}
+/**
+ * One finding per problem: the same rule, severity and title on several pages (or endpoints) becomes a single finding that
+ * lists every route and, where the evidence differs, the first few pieces of it.
+ */
+function mergeFindings(findings, pages = 1) {
+    if (pages > 1)
+        findings = findings.map(withoutOwnAddress);
+    const groups = new Map();
+    for (const f of findings) {
+        const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, (0, titles_1.problemTitle)(f.title)]);
+        groups.set(key, [...(groups.get(key) ?? []), f]);
+    }
+    return mergeViewports([...groups.values()].map((group) => {
+        const [first] = group;
+        const merged = { ...first, routes: unique(group.flatMap((f) => f.routes ?? [])) };
+        if (first.severity === 'pass')
+            return merged;
+        // Pages with different counts share one finding, so its title cannot quote any one of them.
+        if (group.some((f) => f.title !== first.title))
+            merged.title = (0, titles_1.problemTitle)(first.title);
+        const byElement = axeDetail(group, pages);
+        if (byElement) {
+            merged.detail = byElement;
+        }
+        else {
+            const { detail, severalFixes } = groupedDetail(group, pages);
+            merged.detail = detail;
+            if (severalFixes)
+                merged.remediation = 'These pages need different changes; each is listed under Evidence.';
+        }
+        if (unique(group.map((f) => f.detail)).length === 1)
+            return merged;
+        merged.location = unique(group.flatMap((f) => (f.location ? f.location.split(' ') : []))).join(' ') || undefined;
+        return merged;
+    }));
 }
 /** Attributes a site-wide finding to the page(s) that produced the traffic it is about. */
 function routesFor(f, visits, entry) {
@@ -164,7 +289,7 @@ async function loadVisit(openPage, vp, url, targetUrl, isEntry, idleMs = 8_000) 
     });
     page.on('console', (m) => {
         if (visit.consoleMessages.length < 500)
-            visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000) });
+            visit.consoleMessages.push({ type: m.type(), text: m.text().slice(0, 4000), ...(m.args().length ? {} : { fromBrowser: true }) });
         if (m.type() === 'error' && !/^Failed to load resource/i.test(m.text())) {
             visit.consoleErrors.push(m.text().slice(0, 300));
         }
@@ -346,8 +471,19 @@ async function scan(opts, secrets, signal) {
             const visits = [];
             try {
                 log(`Loading ${route} (page ${pages.length + 1}, max ${maxPages})`);
-                const desktop = await loadVisit(openPage(contexts[0]), VIEWPORTS[0], url, opts.targetUrl, isEntry, idleMs);
+                // Both viewports load at the same time: they are separate browser contexts, and waiting for one before starting the
+                // other doubled the loading time of every page.
+                const second = contexts[1] ? loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs) : undefined;
+                second?.catch(() => { }); // awaited below; a desktop failure must not leave this one unhandled
+                const desktop = await loadVisit(openPage(contexts[0]), VIEWPORTS[0], url, opts.targetUrl, isEntry, idleMs).catch(async (e) => {
+                    const other = await second?.catch(() => undefined);
+                    if (other)
+                        await closeVisit(other);
+                    throw e;
+                });
                 visits.push(desktop);
+                if (second)
+                    visits.push(await second);
                 const final = desktop.page.url();
                 if (isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await (0, auth_1.hasVisiblePasswordField)(desktop.page))) {
                     throw new Error('Authentication was not accepted: the target redirected to a login form (expired auth state?).');
@@ -368,12 +504,11 @@ async function scan(opts, secrets, signal) {
                         used++;
                     if (offSite || duplicate || !/html/i.test(desktop.mainHeaders['content-type'] ?? '')) {
                         log(`Skipping ${route}: redirected off-site, already scanned, or not an HTML page`);
-                        await closeVisit(desktop);
+                        for (const v of visits)
+                            await closeVisit(v);
                         continue;
                     }
                 }
-                if (contexts[1])
-                    visits.push(await loadVisit(openPage(contexts[1]), VIEWPORTS[1], url, opts.targetUrl, isEntry, idleMs));
                 // US opt-out signal: if the entry page loaded trackers, load it once more as a fresh visitor who sends Global Privacy
                 // Control, and record what still runs. A failed second load only means there is nothing to report about it.
                 if (isEntry && !opts.auth && selection.modules.includes('gdpr') && trackersIn(desktop).length) {
@@ -424,7 +559,7 @@ async function scan(opts, secrets, signal) {
         secrets.push(...(await refreshedSessionSecrets(contexts)));
         // Allowlist first, so ignoring one route does not hide the same issue on another.
         const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
-        return { targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets))), ignoredCount: ignored, durationMs: Date.now() - started };
+        return { targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))] };
     }
     finally {
         signal.removeEventListener('abort', stop);

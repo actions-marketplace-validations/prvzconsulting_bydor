@@ -29,7 +29,9 @@ export function evaluate(findings: Finding[], failOn: FailOn): Verdict {
   return { critical, warning, info, pass, failed };
 }
 
-const cell = (s: string) => s.replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|');
+/** Text quoted from a scanned page must not become HTML or notify someone in a GitHub comment. Code spans are left as written. */
+const inert = (s: string) => s.split(/(`[^`\n]*`)/).map((part, i) => (i % 2 ? part : part.replace(/</g, '&lt;').replace(/@(?=\w)/g, '@\u200b'))).join('');
+const cell = (s: string) => inert(s).replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|');
 
 /** Path for same-origin pages, full URL otherwise. */
 export function routeLabel(url: string, target: string): string {

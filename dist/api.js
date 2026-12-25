@@ -14,6 +14,7 @@ exports.runScan = runScan;
  * Read-only, like the CLI. Throws (with credentials scrubbed) if the target cannot be scanned; use `scanFailureReport`
  * to turn that into a report-shaped answer.
  */
+const executive_1 = require("./executive");
 const guidance_1 = require("./guidance");
 Object.defineProperty(exports, "guidanceFor", { enumerable: true, get: function () { return guidance_1.guidanceFor; } });
 const options_1 = require("./options");
@@ -23,7 +24,7 @@ exports.SCAN_REPORT_VERSION = 1;
 const ORDER = { critical: 0, warning: 1, info: 2, pass: 3 };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Adds guidance to every finding and builds the summary. Pure: used by `runScan` and by tests. */
-function buildReport(result, scannedAt = new Date()) {
+function buildReport(result, scannedAt = new Date(), options = {}) {
     const findings = [...result.findings]
         .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
         .map((f) => {
@@ -47,7 +48,7 @@ function buildReport(result, scannedAt = new Date()) {
     ].filter(Boolean).join(' ');
     return {
         schemaVersion: exports.SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
-        pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings,
+        pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, executive: (0, executive_1.buildExecutive)(result, { ...options, scannedAt }),
     };
 }
 /** The report to show when a scan could not run at all. */
@@ -75,5 +76,5 @@ async function runScan(config) {
         deadlineMs: config.deadlineMs,
         log: config.log,
     });
-    return buildReport(result);
+    return buildReport(result, new Date(), { runBy: config.runBy });
 }
