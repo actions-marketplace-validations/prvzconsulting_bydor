@@ -10,9 +10,11 @@ import { generateHtmlReport } from '../../src/html-reporter';
 import { renderMarkdown } from '../../src/reporter';
 import { buildJsonPayload } from '../../src/webhook-reporter';
 import type { ScanResult } from '../../src/types';
-import { main, runSuite, scan, scanRoutes, type Handler, type Scenario } from './lib';
+import { main, runSuite, scan, scanRoutes, type Handler, type Scenario, suiteFrameworks } from './lib';
 import { html } from '../../test/helpers';
 import { ui5VersionStatus, weakTokenReasons } from '../../src/checks/fiori-hygiene';
+
+suiteFrameworks('fiori', 'wcag');
 
 const R = '/sap/opu/odata/sap/ZORDER_SRV';
 const R4 = '/sap/opu/odata4/sap/zapi';
@@ -154,6 +156,19 @@ const SIGNALS: [string, Record<string, Handler>][] = [
 
 const scenarios: Scenario[] = [
   {
+    name: 'framework-named',
+    describe: 'SAP checks run only when fiori is named; otherwise a warning says so, and a switched-off check is listed',
+    async run(r) {
+      const web = (await scanRoutes(hardened(), '/', { framework: 'web' })).result;
+      r.has(web, 'scan/framework-not-named', 'warning', 'for a UI5 app scanned as web');
+      r.check('no SAP check ran', !web.findings.some((f) => f.category === 'fiori'), 'fiori findings on a web scan', ['feature:framework-flag']);
+      const off = (await scanRoutes(hardened(), '/', { disabledChecks: ['fiori-hygiene', 'headers'] })).result;
+      r.has(off, 'scan/checks-off', 'info');
+      r.check('the switched-off check did not run', !off.findings.some((f) => f.category === 'fiori'), 'fiori findings although switched off');
+      r.check('a switched-off basic check did not run either', !off.findings.some((f) => f.category === 'headers'), 'header findings although switched off');
+    },
+  },
+  {
     name: 'hardened',
     describe: 'a protected, labelled, hardened UI5 app has no Fiori findings',
     async run(r) {
@@ -176,8 +191,9 @@ const scenarios: Scenario[] = [
     name: 'detect-none',
     describe: 'a non-SAP page stays dormant: no Fiori findings, no OData probes',
     async run(r) {
-      const { result, fixture } = await scanRoutes({ '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Shop</title></head><body><main><h1>Shop</h1></main></body></html>') }, '/');
+      const { result, fixture } = await scanRoutes({ '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Shop</title></head><body><main><h1>Shop</h1></main></body></html>') }, '/', { framework: 'web' });
       r.equal('no Fiori findings on a plain page', result.findings.filter((f) => f.category === 'fiori').length, 0);
+      r.lacks(result, 'scan/framework-not-named', 'for a plain page');
       r.check('no OData URL was requested', !fixture.hits.some((h) => /\/sap\/opu\/odata|\$metadata/.test(h.url)), 'an OData probe was sent');
     },
   },
@@ -263,10 +279,10 @@ const scenarios: Scenario[] = [
     describe: 'a slow OData call is awaited so the view is judged after it renders; a never-answered call cannot stall the scan',
     async run(r) {
       const slow = (await scanRoutes(slowApp(), '/')).result;
-      r.check('the view rendered after the 2s call was scanned (late image seen by WCAG)', slow.findings.some((f) => f.category === 'a11y' && /image-alt|alt/.test(`${f.title} ${f.detail}`)), 'axe did not see the late-rendered image', ['feature:ui5-readiness']);
+      r.check('the view rendered after the 2s call was scanned (late image seen by WCAG)', slow.findings.some((f) => f.category === 'a11y' && /image-alt|alt/.test(`${f.title} ${f.detail} ${f.remediation}`)), 'axe did not see the late-rendered image', ['feature:ui5-readiness']);
       r.lacks(slow, 'fiori/not-settled', 'when the slow call completes');
       const spin = (await scanRoutes(spinnerApp(), '/')).result;
-      r.check('a .sapUiBusy indicator is awaited: the late image was scanned', spin.findings.some((f) => f.category === 'a11y' && /image-alt|alt/.test(`${f.title} ${f.detail}`)), 'axe ran before the busy indicator cleared', ['feature:ui5-readiness']);
+      r.check('a .sapUiBusy indicator is awaited: the late image was scanned', spin.findings.some((f) => f.category === 'a11y' && /image-alt|alt/.test(`${f.title} ${f.detail} ${f.remediation}`)), 'axe ran before the busy indicator cleared', ['feature:ui5-readiness']);
 
       const t0 = Date.now();
       const stalled = (await scanRoutes(stalledApp(), '/')).result;
@@ -331,7 +347,7 @@ async function live(url: string): Promise<Scenario[]> {
     name: 'live',
     describe: `read-only scan of ${new URL(url).host}`,
     async run(r) {
-      const result = await scan(url, { framework: 'fiori' });
+      const result = await scan(url, { frameworks: ['fiori'] });
       r.check('the scan completed without a crashed check', !result.findings.some((f) => /check-error|scan\/failed/.test(f.id)), 'check-error or scan/failed present');
       console.log(`    Fiori findings: ${nonPass(result).join(', ') || '(none)'}`);
       console.log(renderMarkdown(result, 'none').split('\n').filter((l) => /Fiori/.test(l)).map((l) => `    ${l.slice(0, 200)}`).join('\n'));

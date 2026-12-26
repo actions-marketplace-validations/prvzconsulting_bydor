@@ -10,6 +10,7 @@ exports.analyzeScripts = analyzeScripts;
 const acorn_1 = require("acorn");
 const secrets_1 = require("./secrets");
 const async_1 = require("../utils/async");
+const listed_1 = require("../utils/listed");
 const RULES = {
     'url-to-sink': {
         title: 'URL input flows into an HTML or code execution sink (DOM XSS)',
@@ -497,7 +498,7 @@ const checkDomSecurity = async (ctx) => {
         const list = [...new Set(matches.map((h) => `\`${h.snippet}\` (${h.label}, line ${h.line})`))];
         out.push({
             id: `dom/${rule}`, category: 'dom', severity: matches[0].severity, title: meta.title,
-            detail: list.slice(0, 4).join('; ') + (list.length > 4 ? ` (+${list.length - 4} more)` : ''),
+            ...(0, listed_1.listed)(list),
             remediation: meta.remediation,
             location: [ctx.targetUrl, ...new Set(matches.map((h) => h.label))].join(' '),
         });
@@ -506,7 +507,7 @@ const checkDomSecurity = async (ctx) => {
         out.push({
             id: 'dom/not-analyzed', category: 'dom', severity: 'info',
             title: `${skipped.length} script(s) could not be analyzed`,
-            detail: skipped.slice(0, 5).join(', '), remediation: 'Review these scripts manually.',
+            ...(0, listed_1.listed)(skipped), remediation: 'Review these scripts manually.',
         });
     }
     if (!hits.length) {

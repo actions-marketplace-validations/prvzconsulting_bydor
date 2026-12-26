@@ -68,7 +68,7 @@ export const checkHipaaHygiene: Check = async (ctx) => {
   const out: Finding[] = [];
   const add = (id: string, severity: Finding['severity'], title: string, detail: string, remediation: string) =>
     out.push({ id: `hipaa/${id}`, category: 'hipaa', severity, title, detail, remediation, location: ctx.targetUrl });
-  const list = (s: Set<string>) => [...s].slice(0, 4).join('; ') + (s.size > 4 ? ` (+${s.size - 4} more)` : '');
+  const list = (s: Set<string>) => [...s].join('; ');
 
   if (leaks.size) {
     add('phi-in-url-or-console', 'critical', 'Patient or clinical identifiers exposed in URLs or the console', `${list(leaks)}.`,

@@ -8,7 +8,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
-import type { Finding, ScanResult } from '../../src/types';
+import type { Finding, Framework, ScanResult } from '../../src/types';
 import { runScan, type ScanOptions } from '../../src/scanner';
 import { config, scanRoutes as scanRoutesBase, serve, type Handler, type ScanOpts } from '../../test/helpers';
 
@@ -16,7 +16,10 @@ export { config, serve };
 
 /** Quick mode (`--fast`): desktop viewport only, a 5s ceiling on stalled waits, scenarios marked `slow` skipped. Mobile-only assertions are skipped. */
 export const FAST = process.argv.includes('--fast') || process.env.BYDOR_VERIFY_FAST === '1';
-export const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanRoutesBase(routes, path, { ...(FAST ? { fast: true } : {}), ...opts });
+/** The frameworks the running suite names when a scan does not say. Each suite calls `suiteFrameworks` once. */
+let named: Framework[] = ['web'];
+export const suiteFrameworks = (...names: Framework[]) => { named = names; };
+export const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanRoutesBase(routes, path, { ...(FAST ? { fast: true } : {}), framework: named, ...opts });
 export type { Handler };
 
 export interface Assertion { module: string; scenario: string; name: string; ok: boolean; detail?: string; covers: string[] }
@@ -66,7 +69,7 @@ export class Recorder {
 
 /** Runs one scan through the real scanner, always returning a result (never throwing for a check error). */
 export async function scan(targetUrl: string, options: Partial<ScanOptions> = {}): Promise<ScanResult> {
-  return runScan({ targetUrl, extraHeaders: {}, config, ...(FAST ? { fast: true } : {}), ...options });
+  return runScan({ targetUrl, extraHeaders: {}, config, ...(FAST ? { fast: true } : {}), frameworks: named, ...options });
 }
 
 /** Runs `tsx src/cli.ts` as a real process. Resolves with the exit code and output. Never leaves the process running. */

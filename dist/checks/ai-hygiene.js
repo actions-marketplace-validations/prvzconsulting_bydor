@@ -4,6 +4,7 @@ exports.checkAiHygiene = exports.AI_SETTLE_TIMEOUT_MS = void 0;
 exports.providerFromUrl = providerFromUrl;
 exports.aiShape = aiShape;
 exports.classify = classify;
+exports.detectAi = detectAi;
 exports.prepareAi = prepareAi;
 exports.requestExposure = requestExposure;
 exports.responseExposure = responseExposure;
@@ -159,8 +160,8 @@ function readAiPage() {
 }
 const AI_PATH_HINT = /chat|completion|generate|assistant|llm|inference|stream|realtime|\/ai\b|prompt|messages/i;
 /** Waits (bounded) for AI requests the page started, and records whether the page uses an LLM at all. */
-async function prepareAi(visit, framework, timeoutMs = exports.AI_SETTLE_TIMEOUT_MS) {
-    const forced = framework === 'ai';
+/** Signs that a page talks to an LLM. Reads what was captured; waits for nothing. */
+async function detectAi(visit) {
     const signals = new Set();
     const strong = (url) => providerFromUrl(url);
     for (const r of visit.requests) {
@@ -187,10 +188,15 @@ async function prepareAi(visit, framework, timeoutMs = exports.AI_SETTLE_TIMEOUT
     const read = await (0, async_1.withTimeout)(visit.page.evaluate(readAiPage), 3_000).catch(() => undefined);
     if (read?.storage.length)
         signals.add('key in browser storage');
+    return { signals, read };
+}
+async function prepareAi(visit, forced, timeoutMs = exports.AI_SETTLE_TIMEOUT_MS) {
+    const { signals, read } = await detectAi(visit);
     if (!forced && !signals.size) {
         visit.ai = { detected: false, signals: [], settled: true, waitedMs: 0 };
         return;
     }
+    const strong = (url) => providerFromUrl(url);
     const started = Date.now();
     const pending = () => visit.requests.filter((r) => !r.responded && !r.failure && (!!strong(r.url) || (AI_PATH_HINT.test(pathOf(r.url)) && r.method !== 'GET'))).length;
     while (pending() > 0 && Date.now() - started < timeoutMs)
@@ -300,7 +306,7 @@ const RATE_LIMIT_HEADER = /^(?:x-)?ratelimit|^retry-after$|^x-rate-limit/i;
 const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 // ── The check ────────────────────────────────────────────────────────────────────────────────────────────────
 const checkAiHygiene = async (ctx) => {
-    const forced = ctx.framework === 'ai';
+    const forced = ctx.frameworks.includes('ai');
     const visits = ctx.visits.filter((v) => v.ai?.detected);
     if (!visits.length && !forced)
         return [];
@@ -318,8 +324,8 @@ const checkAiHygiene = async (ctx) => {
     const mine = all.filter(({ e }) => e.firstParty);
     // 1. Inventory.
     if (all.length) {
-        const rows = all.slice(0, 8).map(({ e, r }) => `${e.provider} ${e.method} ${new URL(e.url).pathname}${e.firstParty ? '' : ` on ${hostOf(e.url)}`} (${e.streaming ? 'streaming, ' : ''}${anonymous(r) ? 'no credentials sent' : 'credentials sent'})`);
-        add('endpoint-inventory', 'info', `${all.length} AI / LLM endpoint${all.length === 1 ? '' : 's'} used by this page`, `${rows.join('; ')}${all.length > 8 ? ` (+${all.length - 8} more)` : ''}.`, 'Confirm each of these is meant to be reachable from a browser, and that each one is authenticated or rate limited.');
+        const rows = all.map(({ e, r }) => `${e.provider} ${e.method} ${new URL(e.url).pathname}${e.firstParty ? '' : ` on ${hostOf(e.url)}`} (${e.streaming ? 'streaming, ' : ''}${anonymous(r) ? 'no credentials sent' : 'credentials sent'})`);
+        add('endpoint-inventory', 'info', `${all.length} AI / LLM endpoint${all.length === 1 ? '' : 's'} used by this page`, `${rows.join('; ')}.`, 'Confirm each of these is meant to be reachable from a browser, and that each one is authenticated or rate limited.');
     }
     // 2. Provider credentials in the browser.
     const direct = all.filter(({ e }) => !e.firstParty && PROVIDER_HOSTS.some(([re]) => re.test(hostOf(e.url))));
@@ -342,7 +348,7 @@ const checkAiHygiene = async (ctx) => {
         const seen = new Map();
         for (const s of storage)
             seen.set(`${s.store}:${s.name}`, `${s.kind} in ${s.store} as "${s.name}"`);
-        add('key-in-storage', 'warning', 'A provider key or token is kept in script-readable browser storage', `${[...seen.values()].slice(0, 4).join('; ')}${seen.size > 4 ? ` (+${seen.size - 4} more)` : ''}. Any script on the page, including a compromised dependency or an XSS, can read it. Values are not shown.`, 'Do not persist keys in localStorage or sessionStorage. Keep a BYOK key in memory for the session, or send it once to your server and use an HttpOnly session cookie.');
+        add('key-in-storage', 'warning', 'A provider key or token is kept in script-readable browser storage', `${[...seen.values()].join('; ')}. Any script on the page, including a compromised dependency or an XSS, can read it. Values are not shown.`, 'Do not persist keys in localStorage or sessionStorage. Keep a BYOK key in memory for the session, or send it once to your server and use an HttpOnly session cookie.');
     }
     const geminiContext = all.some(({ e }) => /Gemini|Vertex/.test(e.provider)) || resources.some((r) => r.body && /generativelanguage\.googleapis\.com|@google\/generative-ai|GoogleGenerativeAI/.test(r.body));
     if (geminiContext) {
@@ -354,18 +360,18 @@ const checkAiHygiene = async (ctx) => {
                 places.add((0, secrets_1.redactUrl)(r.url).split('?')[0]);
         }
         if (places.size) {
-            add('key-in-bundle', 'warning', 'A Google API key that can call Gemini is shipped to the browser', `A Google API key (AIza…) appears in ${list([...places].slice(0, 3))}${places.size > 3 ? ` (+${places.size - 3} more)` : ''}, on a page that uses Gemini. Google keys are often meant to be public, but one that can call Gemini lets anyone spend your quota unless it is restricted. The key is not shown here.`, 'Restrict the key to the Generative Language API and your HTTP referrers in Google Cloud Console, or call Gemini from your server and remove the key from the page.');
+            add('key-in-bundle', 'warning', 'A Google API key that can call Gemini is shipped to the browser', `A Google API key (AIza…) appears in ${list([...places])}, on a page that uses Gemini. Google keys are often meant to be public, but one that can call Gemini lets anyone spend your quota unless it is restricted. The key is not shown here.`, 'Restrict the key to the Generative Language API and your HTTP referrers in Google Cloud Console, or call Gemini from your server and remove the key from the page.');
         }
     }
     // 3. Open proxy: a first-party AI endpoint anyone can call.
     const open = mine.filter(({ e, r }) => e.status >= 200 && e.status < 300 && anonymous(r));
     const wide = open.filter(({ r }) => r.headers['access-control-allow-origin'] === '*');
     if (wide.length) {
-        add('open-proxy', 'critical', 'An AI endpoint answers anyone from any website', `${list(wide.map(({ e }) => `${e.method} ${new URL(e.url).pathname}`).slice(0, 3))} answered a request with no credentials and sends Access-Control-Allow-Origin: *. Any web page can call it from a visitor's browser, so it can be used to spend your provider credits. Bydor only saw the page's own request; it did not replay anything.`, 'Require a session or API key on the endpoint, allow only your own origin in CORS, and add per-user and per-IP rate limits and a spending cap at the provider.');
+        add('open-proxy', 'critical', 'An AI endpoint answers anyone from any website', `${list(wide.map(({ e }) => `${e.method} ${new URL(e.url).pathname}`))} answered a request with no credentials and sends Access-Control-Allow-Origin: *. Any web page can call it from a visitor's browser, so it can be used to spend your provider credits. Bydor only saw the page's own request; it did not replay anything.`, 'Require a session or API key on the endpoint, allow only your own origin in CORS, and add per-user and per-IP rate limits and a spending cap at the provider.');
     }
     const unthrottled = open.filter(({ r }) => !wide.some((w) => w.r === r) && !Object.keys(r.headers).some((h) => RATE_LIMIT_HEADER.test(h)));
     if (unthrottled.length) {
-        add('open-proxy', 'info', 'An AI endpoint answered without credentials and showed no rate limit', `${list(unthrottled.map(({ e }) => `${e.method} ${new URL(e.url).pathname}`).slice(0, 3))} answered a request with no credentials, and the response had no RateLimit or Retry-After header. Public chat is often intended; what matters is that someone cannot run up your bill by calling it directly.`, 'Confirm there is a per-IP or per-session rate limit and a spending cap at the provider, and consider a CAPTCHA or sign-in for heavy use.');
+        add('open-proxy', 'info', 'An AI endpoint answered without credentials and showed no rate limit', `${list(unthrottled.map(({ e }) => `${e.method} ${new URL(e.url).pathname}`))} answered a request with no credentials, and the response had no RateLimit or Retry-After header. Public chat is often intended; what matters is that someone cannot run up your bill by calling it directly.`, 'Confirm there is a per-IP or per-session rate limit and a spending cap at the provider, and consider a CAPTCHA or sign-in for heavy use.');
     }
     // 4. Prompts, tools and retrieved documents the visitor can read.
     const exposure = new Map();
@@ -385,7 +391,7 @@ const checkAiHygiene = async (ctx) => {
         }
     }
     if (exposure.size) {
-        const rows = [...exposure].slice(0, 4).map(([where, kinds]) => `${list([...kinds])} in ${where}`);
+        const rows = [...exposure].map(([where, kinds]) => `${list([...kinds])} in ${where}`);
         add('prompt-or-tools-exposed', leakedPrompt ? 'critical' : 'warning', leakedPrompt ? 'An AI response hands the system prompt to the visitor' : 'System prompts, tool definitions or retrieval details are visible to visitors', `${rows.join('; ')}. The text itself is not repeated here.`, 'Build system prompts, tool schemas and retrieval settings on the server and send the browser only the user message. Never return retrieved chunks or vector store IDs to anonymous users.');
     }
     // 5. Raw upstream errors.
@@ -405,7 +411,7 @@ const checkAiHygiene = async (ctx) => {
             errors.set(`${r.method} ${pathOf(r.url)} (HTTP ${r.status})`, new Set(kinds));
     }
     if (errors.size) {
-        add('verbose-provider-error', 'warning', 'Raw AI provider errors reach the browser', `${[...errors].slice(0, 4).map(([where, kinds]) => `${where} shows ${list([...kinds])}`).join('; ')}. Values are not repeated here.`, 'Catch upstream errors on the server, log them there, and return a short generic message. Do not forward provider error bodies, model or deployment names, request IDs or stack traces.');
+        add('verbose-provider-error', 'warning', 'Raw AI provider errors reach the browser', `${[...errors].map(([where, kinds]) => `${where} shows ${list([...kinds])}`).join('; ')}. Values are not repeated here.`, 'Catch upstream errors on the server, log them there, and return a short generic message. Do not forward provider error bodies, model or deployment names, request IDs or stack traces.');
     }
     // 6. Model output rendered as HTML.
     const sinks = resources.filter((r) => r.body && r.resourceType === 'script' && (0, origin_1.isFirstParty)(r.url, ctx.origin)).reduce((n, r) => n + unsafeRenderSinks(r.body), 0)

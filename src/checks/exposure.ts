@@ -9,7 +9,6 @@ import type { Check, Finding } from '../types';
 import { isFirstParty } from '../utils/origin';
 import { redactUrl, scanText, VENDOR_SCRIPT } from './secrets';
 
-const MAX_MAPS = 10;
 
 // ---- Source maps
 
@@ -33,10 +32,9 @@ export const checkSourceMaps: Check = async (ctx) => {
   const inBundles = new Set(ctx.resources().flatMap((r) => (r.body ? scanText(r.body).map((h) => h.ruleId) : [])));
   const exposed: { url: string; files: number; code: boolean }[] = [];
   const hidden = new Map<string, { title: string; preview: string; where: string }>();
-  let tried = 0;
   for (const script of scripts) {
     const ref = sourceMapReference(script.body!, script.headers);
-    if (!ref || tried >= MAX_MAPS) continue;
+    if (!ref) continue;
     let text: string | undefined;
     let where = redactUrl(script.url);
     if (ref.startsWith('data:')) {
@@ -46,7 +44,6 @@ export const checkSourceMaps: Check = async (ctx) => {
       let url: URL;
       try { url = new URL(ref, script.url); } catch { continue; }
       if (url.origin !== ctx.origin) continue; // Bydor only requests files from the scanned site
-      tried++;
       const res = await ctx.probe(url.toString());
       if (res?.status !== 200) continue;
       text = res.body;
@@ -65,11 +62,11 @@ export const checkSourceMaps: Check = async (ctx) => {
   const out: Finding[] = [];
   if (exposed.length) {
     const code = exposed.some((e) => e.code);
-    const list = exposed.slice(0, 3).map((e) => `${e.url} (${e.files} source file${e.files === 1 ? '' : 's'}${e.code ? ', with their code' : ', names only'})`);
+    const list = exposed.map((e) => `${e.url} (${e.files} source file${e.files === 1 ? '' : 's'}${e.code ? ', with their code' : ', names only'})`);
     out.push({
       id: 'headers/exposed-sourcemap', category: 'headers', severity: code ? 'warning' : 'info',
       title: code ? 'Original source code can be downloaded (source maps)' : 'Source file names can be downloaded (source maps)',
-      detail: `${list.join('; ')}${exposed.length > 3 ? ` (+${exposed.length - 3} more)` : ''}. Anyone can read these files. Some sites publish them on purpose; Bydor cannot tell whether that was your intention.`,
+      detail: `${list.join('; ')}. Anyone can read these files. Some sites publish them on purpose; Bydor cannot tell whether that was your intention.`,
       remediation: 'Unless publishing the source is intended, stop deploying .map files (or restrict them to your error-tracking service).',
       location: exposed.map((e) => e.url).join(' '),
     });
@@ -172,7 +169,7 @@ export const checkLibraries: Check = async (ctx) => {
     out.push({
       id: 'dom/vulnerable-library', category: 'dom', severity: platform || vulns.every((v) => v.severity === 'low') ? 'info' : 'warning',
       title: platform ? `${name} ${version} (supplied by the platform) has published security holes` : `${name} ${version} has published security holes`,
-      detail: `Loaded from ${[...urls].slice(0, 2).join(', ')}. Listed: ${ids.slice(0, 4).join(', ')}${ids.length > 4 ? ` (+${ids.length - 4} more)` : ''}. Bydor reads the version number only: it does not test the hole, your code may not use the affected part, and some vendors patch without changing the number.${platform ? ' This copy ships with Salesforce or SAP, so only the vendor can update it.' : ''}`,
+      detail: `Loaded from ${[...urls].join(', ')}. Listed: ${ids.join(', ')}. Bydor reads the version number only: it does not test the hole, your code may not use the affected part, and some vendors patch without changing the number.${platform ? ' This copy ships with Salesforce or SAP, so only the vendor can update it.' : ''}`,
       remediation: platform ? 'Keep the platform on a current release, and ask the vendor whether the listed issues are patched.' : fixed ? `Upgrade ${name} to ${fixed} or later, or confirm with whoever supplies it that the listed issues are patched.` : `Replace ${name}, or confirm with whoever supplies it that the listed issues are patched.`,
       location: [...urls].join(' '),
     });
@@ -230,7 +227,7 @@ export const checkPageData: Check = async (ctx) => {
   return [{
     id: 'headers/private-data-in-page', category: 'headers', severity: 'info',
     title: 'Personal details are embedded in the page code, please check',
-    detail: `${pages.slice(0, 3).map((p) => `${p.fields} in ${p.url}`).join('; ')}. This data reaches the browser even if the page never shows it. Bydor cannot tell what the page is meant to show: a staff directory is expected to hold contacts. Values are not shown.`,
+    detail: `${pages.map((p) => `${p.fields} in ${p.url}`).join('; ')}. This data reaches the browser even if the page never shows it. Bydor cannot tell what the page is meant to show: a staff directory is expected to hold contacts. Values are not shown.`,
     remediation: 'Send the browser only the fields the page displays (in Next.js, pick fields before returning props).',
     location: pages.map((p) => p.url).join(' '),
   }];

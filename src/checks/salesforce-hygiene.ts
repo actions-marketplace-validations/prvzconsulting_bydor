@@ -7,7 +7,7 @@
  * and never repeats an ID, email address or field value in a finding: only object types and counts.
  * A technical pre-merge check, not a Salesforce security audit.
  */
-import type { CapturedResponse, Check, Finding, Framework, Visit } from '../types';
+import type { CapturedResponse, Check, Finding, Visit } from '../types';
 import { withTimeout } from '../utils/async';
 import { isFirstParty, onDomain } from '../utils/origin';
 import { piiFields, sensitiveFields } from '../utils/sensitive';
@@ -106,8 +106,8 @@ function readFramework() {
  * including layout and axe, never judge a half-rendered page. Writes the outcome to `visit.salesforce`.
  * On pages with no Salesforce traffic or markup it costs one small in-page property check.
  */
-export async function prepareSalesforce(visit: Visit, framework: Framework, timeoutMs = SF_SETTLE_TIMEOUT_MS): Promise<void> {
-  const forced = framework === 'salesforce';
+/** Signs that a page is Salesforce; two are needed. Reads the page at most once; waits for nothing. */
+export async function detectSalesforce(visit: Visit, forced = false) {
   const signals = trafficSignals(visit);
   if (!forced && signals.size < 2) {
     const seen = await withTimeout(visit.page.evaluate(readFramework), 3_000).catch(() => undefined);
@@ -115,6 +115,11 @@ export async function prepareSalesforce(visit: Visit, framework: Framework, time
     if (seen?.lwr) signals.add('lwr-dom');
     if (seen?.lwc) signals.add('lwc-dom');
   }
+  return signals;
+}
+
+export async function prepareSalesforce(visit: Visit, forced: boolean, timeoutMs = SF_SETTLE_TIMEOUT_MS): Promise<void> {
+  const signals = await detectSalesforce(visit, forced);
   if (!forced && signals.size < 2) { visit.salesforce = { detected: false, prefix: '', settled: true, waitedMs: 0 }; return; }
 
   const aura = [...signals].some((s) => s.startsWith('aura'));
@@ -351,7 +356,7 @@ export const checkSalesforceHygiene: Check = async (ctx) => {
   const out: Finding[] = [];
   const add = (id: string, severity: Finding['severity'], title: string, detail: string, remediation: string) =>
     out.push({ id: `salesforce/${id}`, category: 'salesforce', severity, title, detail, remediation, location: ctx.targetUrl });
-  const list = (items: string[], n = 4) => items.slice(0, n).join('; ') + (items.length > n ? ` (+${items.length - n} more)` : '');
+  const list = (items: string[]) => items.join('; ');
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   // ctx.resources() keeps one response per method+URL, but Aura sends every action to one URL, so read each visit's
   // responses instead and drop only exact duplicates. Record counts below use the largest single response, because the same call
@@ -377,7 +382,7 @@ export const checkSalesforceHygiene: Check = async (ctx) => {
   apex.custom = [...custom].sort();
   if (apex.custom.length) {
     add('apex-controller-exposure', 'info', `${plural(apex.custom.length, 'custom Apex controller method')} named in served JavaScript`,
-      `${list(apex.custom, 6)}${apex.packaged ? `; ${plural(apex.packaged, 'managed-package method')} not listed` : ''}. Anyone can read these names. Bydor called none of them.`,
+      `${list(apex.custom)}${apex.packaged ? `; ${plural(apex.packaged, 'managed-package method')} not listed` : ''}. Anyone can read these names. Bydor called none of them.`,
       'Treat every @AuraEnabled method as a public endpoint: enforce object and field security with WITH USER_MODE or WITH SECURITY_ENFORCED, and check the guest profile can reach only what the page needs.');
   }
 
@@ -446,7 +451,7 @@ export const checkSalesforceHygiene: Check = async (ctx) => {
     const secret = all.filter(([, p]) => p.secrets.size);
     const describe = ([label, p]: [string, (typeof all)[number][1]]) => {
       const fields = [...p.secrets, ...p.pii];
-      return `${label} returned ${plural(p.records, 'record')}${p.types.size ? ` (${[...p.types].join(', ')})` : ''} with ${list(fields, 6)} populated`;
+      return `${label} returned ${plural(p.records, 'record')}${p.types.size ? ` (${[...p.types].join(', ')})` : ''} with ${list(fields)} populated`;
     };
     add('guest-record-payload', secret.length ? 'critical' : 'warning',
       secret.length ? 'Secret-like fields are returned by Salesforce endpoints' : 'Personal data is returned to a visitor who is not signed in',

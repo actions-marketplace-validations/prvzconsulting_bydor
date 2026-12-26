@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.COMPLIANCE_MODULES = exports.CATEGORIES = void 0;
+exports.CHECK_NAMES = exports.FRAMEWORKS = exports.COMPLIANCE_MODULES = exports.CATEGORIES = void 0;
 /** Every finding category. Adding one here is all the reporters need. */
 exports.CATEGORIES = {
     secrets: { group: 'Security', label: 'Secrets', summary: 'Secrets' },
@@ -19,3 +19,7 @@ exports.CATEGORIES = {
 };
 /** Compliance modules that can be switched on or off with --compliance. */
 exports.COMPLIANCE_MODULES = ['pci', 'hipaa', 'gdpr', 'a11y'];
+exports.FRAMEWORKS = ['web', 'salesforce', 'fiori', 'ai', 'hipaa', 'pci', 'gdpr', 'wcag'];
+/** The names that switch a single check off. */
+exports.CHECK_NAMES = ['secrets', 'dom-security', 'source-maps', 'libraries', 'page-data', 'payment-hygiene', 'hipaa-hygiene', 'privacy-a11y',
+    'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa'];

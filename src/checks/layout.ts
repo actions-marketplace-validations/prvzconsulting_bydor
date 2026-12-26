@@ -2,8 +2,10 @@ import type { Check, Finding, Visit } from '../types';
 import { redactText, redactUrl } from './secrets';
 import { withTimeout } from '../utils/async';
 import { isFirstParty, isSameOrigin } from '../utils/origin';
+import { listed } from '../utils/listed';
 
-const EVALUATE_TIMEOUT_MS = 15_000;
+// Every element is checked, so a very large page needs time.
+const EVALUATE_TIMEOUT_MS = 60_000;
 
 interface Metrics {
   overflow: { scrollWidth: number; clientWidth: number; offenders: string[] };
@@ -25,7 +27,7 @@ function refusedToScanner(visit: Visit, src: string, origin: string): boolean {
 /** Names the images and, for those on another site, which site serves them. */
 function imageList(sources: string[], origin: string): string {
   const elsewhere = [...new Set(sources.filter((u) => /^https?:/i.test(u) && !isFirstParty(u, origin)).map((u) => new URL(u).hostname))];
-  return `${sources.slice(0, 3).map(redactUrl).join(', ')}${sources.length > 3 ? ` (+${sources.length - 3} more)` : ''}${elsewhere.length ? `. Served by ${elsewhere.join(', ')}; the page to fix is yours, which links to ${sources.length === 1 ? 'it' : 'them'}` : ''}`;
+  return `${sources.map(redactUrl).join(', ')}${elsewhere.length ? `. Served by ${elsewhere.join(', ')}; the page to fix is yours, which links to ${sources.length === 1 ? 'it' : 'them'}` : ''}`;
 }
 
 async function measure(visit: Visit): Promise<Metrics> {
@@ -58,7 +60,7 @@ async function measure(visit: Visit): Promise<Metrics> {
     };
     const offenders: { d: string; right: number }[] = [];
     if (scrollWidth > vw + 1) {
-      const all = Array.from(document.body.querySelectorAll('*')).slice(0, 4000);
+      const all = Array.from(document.body.querySelectorAll('*'));
       for (const el of all) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.right > vw + 1 && getComputedStyle(el).display !== 'none' && !clippedByAncestor(el)) {
@@ -70,7 +72,7 @@ async function measure(visit: Visit): Promise<Metrics> {
 
     const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link]';
     const obscured: string[] = [];
-    const els = Array.from(document.querySelectorAll(INTERACTIVE)).slice(0, 150);
+    const els = Array.from(document.querySelectorAll(INTERACTIVE));
     for (const el of els) {
       const h = el as HTMLElement;
       const cs = getComputedStyle(h);
@@ -95,11 +97,23 @@ async function measure(visit: Visit): Promise<Metrics> {
       .map((i) => i.currentSrc || i.src);
 
     return {
-      overflow: { scrollWidth, clientWidth: vw, offenders: offenders.slice(0, 3).map((o) => `${o.d} (right edge ${o.right}px)`) },
+      overflow: { scrollWidth, clientWidth: vw, offenders: offenders.map((o) => `${o.d} (right edge ${o.right}px)`) },
       obscured,
       brokenImages,
     };
   }), EVALUATE_TIMEOUT_MS, 'the page did not respond');
+}
+
+/**
+ * A browser error in the form a developer acts on. A security policy block is about the host, however many
+ * addresses on it were refused.
+ */
+function plainError(s: string): string {
+  // Chrome words a block one of these ways, and a long address can cut the message off before it names the policy.
+  const host = /(?:Connecting to|Loading the \w+|Fetch API cannot load) '?(https?:\/\/[^/\s'"?]+)/.exec(s)?.[1]
+    ?? (/Content Security Policy/i.test(s) ? /(https?:\/\/[^/\s'"?]+)/.exec(s)?.[1] : undefined);
+  if (host) return `console.error: Blocked by the Content Security Policy: ${host}`;
+  return s.replace(/violates the following Content Security Policy directive:[\s\S]*$/i, 'is blocked by the Content Security Policy').trim();
 }
 
 export const checkLayout: Check = async (ctx) => {
@@ -107,12 +121,23 @@ export const checkLayout: Check = async (ctx) => {
   const main = ctx.visits[0];
   const loc = (v: Visit) => `${ctx.targetUrl} [${v.name} ${v.width}x${v.height}]`;
 
-  if (main.mainStatus >= 400) {
+  if (ctx.authenticated && main.mainStatus === 403) {
+    // Signed in and refused is usually a page this account is meant not to open: worth saying, not a blocker.
+    out.push({
+      id: 'layout/access-refused', category: 'layout', severity: 'warning',
+      title: 'Access refused to the signed-in account (HTTP 403)',
+      detail: `${ctx.targetUrl} refused this account, so the page itself was not checked. That is correct if the account should not open it.`,
+      remediation: 'If this account should have access, fix the permission; to check the page itself, scan with an account that may open it.',
+      location: ctx.targetUrl,
+    });
+  } else if (main.mainStatus >= 400) {
+    // 401 while signed in means the session did not count, so it stays a failure: the scan did not see what it was meant to.
+    const rejected = ctx.authenticated && main.mainStatus === 401;
     // A dead link found while crawling is worth fixing, but only a failing entry page or server error blocks.
     const linked = !main.isEntry && main.mainStatus < 500;
     out.push({
       id: linked ? 'layout/broken-link' : 'layout/main-status', category: 'layout', severity: linked ? 'warning' : 'critical',
-      title: linked ? `Linked page returned HTTP ${main.mainStatus}` : `Main document returned HTTP ${main.mainStatus}`,
+      title: linked ? `Linked page returned HTTP ${main.mainStatus}` : rejected ? 'The signed-in session was not accepted (HTTP 401)' : `Main document returned HTTP ${main.mainStatus}`,
       detail: `${ctx.targetUrl} did not load successfully, so other results may be incomplete.`,
       remediation: 'Verify the URL, deployment status, and any preview protection (use `extra-headers` / `basic-auth` inputs).',
       location: ctx.targetUrl,
@@ -147,7 +172,7 @@ export const checkLayout: Check = async (ctx) => {
       out.push({
         id: `layout/obscured-${v.name}`, category: 'layout', severity: 'warning',
         title: `${m.obscured.length} interactive element(s) overlapped or obscured at ${tag}`,
-        detail: m.obscured.slice(0, 3).join('; ') + (m.obscured.length > 3 ? ` (+${m.obscured.length - 3} more)` : ''),
+        ...listed(m.obscured),
         remediation: 'Fix z-index/positioning so controls are not covered by banners, sticky bars, or other elements; ensure they stay clickable.',
         location: loc(v),
       });
@@ -186,7 +211,7 @@ export const checkLayout: Check = async (ctx) => {
       out.push({
         id: `layout/http-5xx-${v.name}`, category: 'layout', severity: i === 2 ? 'info' : i === 0 && hard ? 'critical' : 'warning',
         title: `${list.length} HTTP 5xx response(s)${from} at ${tag}`,
-        detail: list.slice(0, 3).map((r) => `${r.status} ${r.method} ${redactUrl(r.url)}`).join('; '),
+        ...listed(list.map((r) => `${r.status} ${r.method} ${redactUrl(r.url)}`)),
         remediation: i === 2 ? 'Check that the page still works when this third-party service fails.' : 'Check server logs for these endpoints; a release should not ship with failing backend calls.',
         location: loc(v),
       });
@@ -196,7 +221,7 @@ export const checkLayout: Check = async (ctx) => {
       out.push({
         id: `layout/console-errors-${v.name}`, category: 'layout', severity: 'warning',
         title: `${errs.length} uncaught/console error(s) at ${tag}`,
-        detail: [...new Set(errs)].slice(0, 3).join(' | '),
+        ...listed([...new Set(errs.map(plainError))]),
         remediation: 'Open devtools on this page, reproduce, and fix the thrown errors before release.',
         location: loc(v),
       });

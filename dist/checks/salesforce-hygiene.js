@@ -4,6 +4,7 @@ exports.checkSalesforceHygiene = exports.hasDebugMode = exports.emailCount = exp
 exports.waitQuiet = waitQuiet;
 exports.sitePrefix = sitePrefix;
 exports.trafficSignals = trafficSignals;
+exports.detectSalesforce = detectSalesforce;
 exports.prepareSalesforce = prepareSalesforce;
 exports.idChecksum = idChecksum;
 exports.recordIds = recordIds;
@@ -128,8 +129,8 @@ function readFramework() {
  * including layout and axe, never judge a half-rendered page. Writes the outcome to `visit.salesforce`.
  * On pages with no Salesforce traffic or markup it costs one small in-page property check.
  */
-async function prepareSalesforce(visit, framework, timeoutMs = exports.SF_SETTLE_TIMEOUT_MS) {
-    const forced = framework === 'salesforce';
+/** Signs that a page is Salesforce; two are needed. Reads the page at most once; waits for nothing. */
+async function detectSalesforce(visit, forced = false) {
     const signals = trafficSignals(visit);
     if (!forced && signals.size < 2) {
         const seen = await (0, async_1.withTimeout)(visit.page.evaluate(readFramework), 3_000).catch(() => undefined);
@@ -140,6 +141,10 @@ async function prepareSalesforce(visit, framework, timeoutMs = exports.SF_SETTLE
         if (seen?.lwc)
             signals.add('lwc-dom');
     }
+    return signals;
+}
+async function prepareSalesforce(visit, forced, timeoutMs = exports.SF_SETTLE_TIMEOUT_MS) {
+    const signals = await detectSalesforce(visit, forced);
     if (!forced && signals.size < 2) {
         visit.salesforce = { detected: false, prefix: '', settled: true, waitedMs: 0 };
         return;
@@ -393,7 +398,7 @@ const checkSalesforceHygiene = async (ctx) => {
     const sameSite = (r) => (0, origin_1.isFirstParty)(r.url, route);
     const out = [];
     const add = (id, severity, title, detail, remediation) => out.push({ id: `salesforce/${id}`, category: 'salesforce', severity, title, detail, remediation, location: ctx.targetUrl });
-    const list = (items, n = 4) => items.slice(0, n).join('; ') + (items.length > n ? ` (+${items.length - n} more)` : '');
+    const list = (items) => items.join('; ');
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     // ctx.resources() keeps one response per method+URL, but Aura sends every action to one URL, so read each visit's
     // responses instead and drop only exact duplicates. Record counts below use the largest single response, because the same call
@@ -421,7 +426,7 @@ const checkSalesforceHygiene = async (ctx) => {
     }
     apex.custom = [...custom].sort();
     if (apex.custom.length) {
-        add('apex-controller-exposure', 'info', `${plural(apex.custom.length, 'custom Apex controller method')} named in served JavaScript`, `${list(apex.custom, 6)}${apex.packaged ? `; ${plural(apex.packaged, 'managed-package method')} not listed` : ''}. Anyone can read these names. Bydor called none of them.`, 'Treat every @AuraEnabled method as a public endpoint: enforce object and field security with WITH USER_MODE or WITH SECURITY_ENFORCED, and check the guest profile can reach only what the page needs.');
+        add('apex-controller-exposure', 'info', `${plural(apex.custom.length, 'custom Apex controller method')} named in served JavaScript`, `${list(apex.custom)}${apex.packaged ? `; ${plural(apex.packaged, 'managed-package method')} not listed` : ''}. Anyone can read these names. Bydor called none of them.`, 'Treat every @AuraEnabled method as a public endpoint: enforce object and field security with WITH USER_MODE or WITH SECURITY_ENFORCED, and check the guest profile can reach only what the page needs.');
     }
     // 2. Guest-facing surfaces. Only meaningful when the scan is not signed in.
     if (!ctx.authenticated) {
@@ -492,7 +497,7 @@ const checkSalesforceHygiene = async (ctx) => {
         const secret = all.filter(([, p]) => p.secrets.size);
         const describe = ([label, p]) => {
             const fields = [...p.secrets, ...p.pii];
-            return `${label} returned ${plural(p.records, 'record')}${p.types.size ? ` (${[...p.types].join(', ')})` : ''} with ${list(fields, 6)} populated`;
+            return `${label} returned ${plural(p.records, 'record')}${p.types.size ? ` (${[...p.types].join(', ')})` : ''} with ${list(fields)} populated`;
         };
         add('guest-record-payload', secret.length ? 'critical' : 'warning', secret.length ? 'Secret-like fields are returned by Salesforce endpoints' : 'Personal data is returned to a visitor who is not signed in', `${list(all.map(describe))}. Field values are not repeated here.`, 'Remove the field from the guest profile\'s field-level security, or stop querying it. Check guest sharing rules and make sure Apex runs in user mode so the guest profile limits what is read.');
     }

@@ -12,9 +12,9 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **API QA:** OpenAPI endpoints that answer without authentication, sensitive fields in responses, cache/content-type hygiene, GraphQL introspection.
 - **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images, console and 5xx errors.
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
-- **Salesforce Experience Cloud / LWC:** auto-detected, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene-auto-detected)).
-- **AI / LLM integrations:** auto-detected, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene-auto-detected)).
-- **SAP Fiori / SAPUI5:** auto-detected unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene-auto-detected)).
+- **Salesforce Experience Cloud / LWC:** with `framework: salesforce`, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene)).
+- **AI / LLM integrations:** with `framework: ai`, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene)).
+- **SAP Fiori / SAPUI5:** with `framework: fiori`, unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene)).
 
 ## Secret detection
 
@@ -44,26 +44,46 @@ These report what was seen, and say what Bydor cannot know.
 
 The library list is a dated copy of [Retire.js](https://github.com/RetireJS/retire.js)'s data (Apache-2.0, see `data/NOTICE`); refresh it with `node scripts/update-vulnerable-libraries.mjs`.
 
+## Choose what to check: `framework`
+
+Every scan names what the site is. Nothing is chosen by detection. The basic checks (secrets, headers, CORS, DOM, API QA, layout and exposure) always run; each name adds its own checks.
+
+| `framework` | Adds |
+|---|---|
+| `web` | nothing: a site that is none of the below |
+| `salesforce` | Salesforce Experience Cloud / LWC |
+| `fiori` | SAP Fiori / SAPUI5 |
+| `ai` | AI / LLM integrations |
+| `hipaa` | patient portal hygiene |
+| `pci` | checkout and card hygiene |
+| `gdpr` | tracking before consent |
+| `wcag` | accessibility (axe-core) |
+
+Use a comma list for a site that is more than one, such as `salesforce,ai`. It is required: without it the scan stops and lists the names. If a scan sees Salesforce, SAP Fiori or AI traffic that was not named, it reports `scan/framework-not-named` (warning) and runs none of those checks. It does not warn about `hipaa`, `pci`, `gdpr` or `wcag`, so name each one you need.
+
+**Switching a check off.** `--disable-checks` (Action input `disable-checks`) takes a comma list of: `secrets`, `dom-security`, `source-maps`, `libraries`, `page-data`, `headers`, `cors`, `api-qa`, `layout`, `salesforce-hygiene`, `fiori-hygiene`, `ai-hygiene`, `hipaa-hygiene`, `payment-hygiene`, `privacy-a11y`, `wcag`. The report then says which were off (`scan/checks-off`, information only).
+
 ## Quick start
 
 ```yaml
 - uses: prvzconsulting/bydor@v1
   with:
     target-url: https://preview.example.com
+    framework: web                      # required, see above
     max-pages: '10'                      # optional, default 1
     pdf-report: bydor-certificate.pdf    # optional
 ```
 
 ```bash
-npm run test:local -- https://preview.example.com --max-pages 10 --pdf --open
+npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf --open
 ```
 
 ## API QA gate
 
 ```bash
-npm run test:local -- https://staging.example.com --openapi ./openapi.json
+npm run test:local -- https://staging.example.com --framework web --openapi ./openapi.json
 # also inspect authenticated responses:
-npm run test:local -- https://staging.example.com --openapi https://staging.example.com/openapi.json \
+npm run test:local -- https://staging.example.com --framework web --openapi https://staging.example.com/openapi.json \
   --headers '{"Authorization":"Bearer <test-token>"}'
 ```
 
@@ -72,6 +92,7 @@ npm run test:local -- https://staging.example.com --openapi https://staging.exam
 - uses: prvzconsulting/bydor@v1
   with:
     target-url: https://staging.example.com
+    framework: web
     openapi: openapi.json
     extra-headers: '{"Authorization":"Bearer ${{ secrets.QA_API_TOKEN }}"}'   # optional
 ```
@@ -87,11 +108,20 @@ npm run test:local -- https://staging.example.com --openapi https://staging.exam
 
 **Which endpoints should be protected?** Operations with `security` requirements in the spec. Operations marked `security: []`, or left without security in a spec that uses it elsewhere, are treated as public. If the spec declares no security at all, open routes are reported as warnings, except health, status, version, docs and login-style routes. Mark intentionally public routes with `security: []`.
 
-**Safety.** Only `GET` operations are called; POST, PUT, PATCH and DELETE operations are never requested. The one POST is the fixed GraphQL introspection query. Requests go to the target origin only, whatever `servers` says. Up to 50 operations are tested; parameters are filled from spec examples, and operations without one are reported as not tested. A GET that changes data on your server will be called, so point this at staging.
+**Safety.** Only `GET` operations are called; POST, PUT, PATCH and DELETE operations are never requested. The one POST is the fixed GraphQL introspection query. Requests go to the target origin only, whatever `servers` says. Every operation is tested; parameters are filled from spec examples, and operations without one are reported as not tested. A GET that changes data on your server will be called, so point this at staging.
 
 For the unauthenticated test, headers in `--headers` whose names look like credentials (`Authorization`, `Cookie`, or containing API key, access key, secret, token, session or JWT) are removed. A credential under any other name would still be sent. Form login and `--auth-state` sessions apply to the browser only, not to spec endpoint requests.
 
 **Read-only limits.** API QA only sends `GET` to the operations in the document, so authorization on write operations is **not** tested. To check authenticated responses, pass a test credential with `--headers` (Action input `extra-headers`).
+
+## Upgrading from 1.1
+
+The next release changes what runs. Before you take it:
+
+- `framework` is **required**. There is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. A workflow without it fails with a message saying so.
+- The `compliance` input and `--compliance` flag are **removed**. Put `hipaa`, `pci`, `gdpr` or `wcag` in `framework`. Before, these ran when a page looked like one they apply to; now they run only when named.
+- New: `disable-checks` switches a check off, and the report says which were off.
+- The separate executive report is removed.
 
 ## Compliance hygiene checks
 
@@ -100,13 +130,11 @@ These are **technical pre-merge sanity checks, not a legal assessment or certifi
 Each area is reported in its own section of the PR comment, HTML report, PDF certificate and webhook payloads (Area column: `Compliance · PCI-DSS`, `Compliance · HIPAA`, `Compliance · GDPR`, `Compliance · WCAG`, `Framework · Fiori/UI5`).
 
 ```bash
-npm run test:local -- https://staging.example.com                       # default: --compliance auto
-npm run test:local -- https://staging.example.com --compliance pci,a11y # only these, forced on every page
-npm run test:local -- https://staging.example.com --compliance none     # no compliance modules
-npm run test:local -- https://erp.example.com --framework fiori         # force the SAP Fiori / UI5 checks
+npm run test:local -- https://shop.example.com --framework pci,gdpr     # checkout and consent checks
+npm run test:local -- https://portal.example.com --framework hipaa,wcag # patient portal and accessibility
 ```
 
-`--compliance` (Action input `compliance`) takes `auto` (default), `none`, or a comma list of `pci`, `hipaa`, `gdpr`, `a11y`. With `auto`, every module runs and decides from the page whether it applies (checkout route, patient portal route, and so on). A named list runs only those modules and treats **every** page as in scope. `--framework` (input `framework`) is `auto`, `fiori`, `salesforce` or `ai`: `auto` runs each framework's checks only when it is detected, and a name forces that one.
+These run only when named in `framework` (`pci`, `hipaa`, `gdpr`, `wcag`), and a named check treats **every** page as in scope.
 
 | Finding | Severity | When |
 |---|---|---|
@@ -117,20 +145,19 @@ npm run test:local -- https://erp.example.com --framework fiori         # force 
 | `hipaa/third-party-tracker` | Warning | Google Analytics/Tag Manager, Meta, DoubleClick, TikTok, Hotjar, Mixpanel or Segment requests on a signed-in page or a portal route (`/patient`, `/portal`, `/ehr`, `/clinic`, `/medical`, `/intake`, `/health`, `/chart`, `/appointment`, `/telehealth`) |
 | `hipaa/cacheable-portal-page` | Warning | Such a page or its data lacks `Cache-Control: no-store` |
 | `gdpr/pre-consent-tracker` | Warning | Analytics or ad requests (Google Analytics, Meta, TikTok, DoubleClick, Clarity, Hotjar) or tracking cookies (`_ga`, `_gid`, `_fbp`, `_fbc`, `_tt_enable_cookie`, `hubspotutk`, `ajs_anonymous_id`, …) before any consent. Essential cookies (`__Host-*`, `csrf*`, `session*`, `next-auth*`, `sb-*`, `cf_clearance`) are never flagged |
-| `a11y/wcag-violation` | Critical / Warning | An axe-core rule for WCAG 2.0, 2.1 or 2.2 level A or AA failed on the desktop page. axe impact `critical` is a Critical finding, `serious` a Warning. Each finding lists the rule ID, impact, selectors and the help URL |
-| `a11y/wcag-summary` | Info | Counts of moderate and minor axe issues. These never fail the gate |
+| `a11y/wcag-violation` | Critical / Warning | An axe-core rule for WCAG 2.0, 2.1 or 2.2 level A or AA failed on the desktop page. axe impact `critical` is a Critical finding, `serious` a Warning, and `moderate` or `minor` Info, which never fails the gate. Each finding lists the rule ID, impact, selectors and the help URL |
 
 **The GDPR check is passive.** Bydor never clicks a consent banner, so everything it sees ran before consent. It cannot test what happens after a visitor accepts or rejects, or detect dark patterns. A tool that drives the consent flow (for example [gdpr-cookie-scanner](https://github.com/Slashgear/gdpr-cookie-scanner)) complements it. Google Analytics before consent is a warning because Consent Mode can send cookieless pings; silence it with `ignoreRules` if that is your set-up.
 
-**WCAG.** Accessibility uses [axe-core](https://github.com/dequelabs/axe-core) through `@axe-core/playwright`, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. It runs on the settled desktop page, before the layout check scrolls it. One adjustment to axe: a label mismatch (WCAG 2.5.3) is not reported when the only difference is a symbol used as an icon, such as a button showing "▲ 1" and named "Upvote (1 votes)". Accessibility evidence names each element by what is on screen. It quotes the text of links and buttons, except on a signed-in scan or one run with `--compliance hipaa`, where it gives the selector instead. Automated tools find only part of WCAG; a pass does not mean the page conforms.
+**WCAG.** Accessibility uses [axe-core](https://github.com/dequelabs/axe-core) through `@axe-core/playwright`, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. It runs on the settled desktop page, before the layout check scrolls it. One adjustment to axe: a label mismatch (WCAG 2.5.3) is not reported when the only difference is a symbol used as an icon, such as a button showing "▲ 1" and named "Upvote (1 votes)". Accessibility evidence names each element by what is on screen. It quotes the text of links and buttons, except on a signed-in scan or one that names `hipaa` in `framework`, where it gives the selector instead. Automated tools find only part of WCAG; a pass does not mean the page conforms.
 
-**PHI and card masking.** Whatever a check produces, patient identifiers and card numbers are masked before they reach a log line, the PR comment, job summary, HTML report, PDF certificate or any webhook: SSNs, `ssn=`/`mrn=`/`dob=`-style values become `[REDACTED-PHI]`, and Luhn-valid 13-19 digit card numbers become `[REDACTED-PAN]`. Masking is a safety net on top of the checks, which already report names, not values.
+**PHI and card masking.** Whatever a check produces, patient identifiers and card numbers are masked before they reach a log line, the PR comment, job summary, HTML report, PDF certificate or any webhook: SSNs, `ssn=`/`mrn=`/`dob=`-style values become `[REDACTED-PHI]`, and Luhn-valid card numbers (13-19 digits starting 2 to 6; only those starting 4 may have 13) become `[REDACTED-PAN]`. Masking is a safety net on top of the checks, which already report names, not values.
 
 Not covered: card fields that appear only after interaction, consent behavior after a click, and most of WCAG that axe cannot test (keyboard use, screen reader behavior, meaning of content). Silence a finding with `ignoreRules`, for example `"hipaa/*"`.
 
-## Salesforce Experience Cloud / LWC hygiene (auto-detected)
+## Salesforce Experience Cloud / LWC hygiene
 
-These checks stay **dormant** unless the page is Salesforce: at least two independent signals among Aura or Lightning Web Runtime traffic (`/aura`, `/s/sfsites/aura`, `/webruntime/`), shell markup (`siteforce:communityApp`, `fwuid`, `window.LWR`), and the page's own globals (`$A`, `data-aura-*`, `lightning-*` elements), or `--framework salesforce`. A route that merely contains `/s/` (a Next.js page, say) is not enough. Sites under a path prefix such as `/support/s/` work.
+These checks run only with `--framework salesforce`. Without it, Bydor only notices Salesforce (two independent signals among Aura or Lightning Web Runtime traffic, shell markup and page globals) and warns that the checks did not run. Sites under a path prefix such as `/support/s/` work.
 
 When Salesforce is detected, Bydor waits up to 10 seconds for loading spinners (`.slds-spinner`, `.siteforceLoadingBalls`, `.auraLoadingBox`, `body.loading`, `lightning-spinner`, including inside open shadow roots) to clear **before** the DOM, WCAG and layout checks run, and reports `salesforce/not-settled` if they do not. Lightning Web Runtime shows no spinner, so it also waits, within the same limit, for the network and the DOM to go quiet, ignoring telemetry beacons such as `/webruntime/log/metrics` that never complete. axe-core pierces open shadow roots, so Lightning Web Components are scanned.
 
@@ -168,9 +195,9 @@ Locker Service's synthetic shadow DOM (older Aura components) cannot be reproduc
 
 To check these assumptions against your own org, run `npm run capture:ground-truth -- --aura <url> --lwr <url> [--storage-state auth.json | --pause]`. It loads each site under Slow 3G, then normally, and writes a JSON file of spinner selectors, `Set-Cookie` flags, CSP headers, DOM markers, Apex references in served JavaScript and the shape of Aura/UI API exchanges. It sends only page navigations (the Aura/LWR POSTs are the page's own), redacts cookie values, tokens, session and org IDs, emails and field values, and refuses to write the file if any captured secret would remain. Use it only on sites you own.
 
-## SAP Fiori / SAPUI5 hygiene (auto-detected)
+## SAP Fiori / SAPUI5 hygiene
 
-These checks stay **dormant** unless the page looks like SAPUI5 or OpenUI5. Any one of these signals is enough: `window.sap.ui` / `sap.ui.getCore()` / `sap.ui.version`, `sap.ushell.Container` (Fiori Launchpad), a `sap-ui-core.js` script tag or request, or `data-sap-ui-*` attributes. `--framework fiori` forces the module. A page that is not UI5 gets no findings, no extra requests and no SAP noise.
+These checks run only with `--framework fiori`. Without it, Bydor only notices SAPUI5 or OpenUI5 (`window.sap.ui`, `sap.ushell.Container`, a `sap-ui-core.js` script or `data-sap-ui-*` attributes) and warns that the checks did not run.
 
 **Readiness.** Before the DOM, layout and WCAG checks run, Bydor waits (bounded by the scan deadline) for the UI5 runtime to be ready, for its busy indicators to clear (`.sapUiLocalBusyIndicator`, `.sapUiBusy`, `.sapMBusyDialog`, the block layer) (the official `sap/ui/test/RecordReplay.waitForUI5()` when the runtime has it) and for the OData requests the page started to be answered, on two polls in a row. A request that is never answered cannot stall the scan: it gives up, the scan continues, and `fiori/not-settled` says so.
 
@@ -195,11 +222,11 @@ These checks stay **dormant** unless the page looks like SAPUI5 or OpenUI5. Any 
 
 **Read-only.** Bydor never sends a state-changing request. OData CSRF inspection is passive (the requests the page itself made). The extra requests are anonymous `GET`s only: up to five `$metadata` and five service-document probes, plus reading the rows the page itself fetched. **Known limit:** an OData V4 service outside `/sap/opu/odata*` has no recognisable root until `$metadata` or `$batch` is seen, so it may not be probed.
 
-## AI / LLM integration hygiene (auto-detected)
+## AI / LLM integration hygiene
 
 Passive and provider-agnostic: it reads the traffic, storage and markup the page produced on its own, whichever backend it uses (OpenAI, Anthropic, Google Gemini / Vertex, Azure OpenAI, Groq, Hugging Face, Ollama or another self-hosted model, or a bring-your-own-key page). It **never sends a prompt, never asks a model to reveal anything and never tests whether a key is live**, so it does not spend anyone's credits.
 
-The checks stay **dormant** unless the page talks to an LLM (a known endpoint such as `/chat/completions`, `/v1/messages`, `:generateContent`, `/api/chat`, `/api/generate`, a provider host, an SSE or WebSocket stream) or keeps a provider-shaped key in browser storage. `--framework ai` forces them. A path that only looks like chat (`/api/chat` returning `{"ok":true}`) is not counted: the request or response must have the shape of an LLM exchange. Open streams and unanswered AI requests are waited for with a bound (10 seconds, 5 in `--fast`) and then given up on, so nothing hangs.
+These checks run only with `--framework ai`. Without it, Bydor only notices AI use (a known endpoint or provider host, an AI stream, or a provider-shaped key in browser storage) and warns that the checks did not run. A path that only looks like chat (`/api/chat` returning `{"ok":true}`) is not counted. Open streams and unanswered AI requests are waited for with a bound (10 seconds, 5 in `--fast`) and then given up on.
 
 | Finding | Severity | When |
 |---|---|---|
@@ -218,13 +245,18 @@ Provider keys that appear in **scripts or responses** are reported by the existi
 
 **Limits.** Prompt and tool exposure is judged only from traffic the page produced. "Open proxy" means the endpoint answered an anonymous request with wildcard CORS in front of Bydor; Bydor never replays a request, so it says "can be used", not "was abused". A WebSocket's frames are not read. Keys the page never reveals are not found.
 
+| Finding | Severity | When |
+|---|---|---|
+| `scan/framework-not-named` | Warning | Signs of Salesforce, SAP Fiori or AI were seen but not named in `framework`, so those checks did not run |
+| `scan/checks-off` | Info | Checks were switched off with `disable-checks`; the report does not cover them |
+
 ## Web-UI report (`runScan(config)`) and safety options
 
 For a web front end, call the programmatic entry point instead of parsing Markdown:
 
 ```ts
 import { runScan } from 'bydor/dist/api';
-const report = await runScan({ targetUrl: 'https://example.com', maxPages: 3, blockPrivateNetworks: true });
+const report = await runScan({ targetUrl: 'https://example.com', framework: 'web', maxPages: 3, blockPrivateNetworks: true });
 // report.verdict: 'pass' | 'attention' | 'fail'; report.plainSummary; report.findings[]
 ```
 
@@ -252,19 +284,17 @@ Options: `--scenario a,b` runs only those scenarios; `--list` lists them; `--jso
 
 A few checks (HSTS on https, third-party trackers, CORS with secrets, payment mixed content) need an https or third-party host. Those scenarios call the check directly with a fake page context, as the unit tests do, and say so in their description. Run `verify:all` before a release; if `verify:coverage` fails after you add a finding ID, add it to `scripts/verify/registry.ts` and give it a scenario.
 
-## Executive report
-
-A second report for whoever decides about the release and is not a developer: the decision first, then each issue with its impact, next step, who usually fixes it and where it was seen. CLI: `--executive report.html` (or `report.pdf`), with `--run-by "Name"`. Action: `executive-report`, and `run-by` (default: the GitHub user). The same data is the `executive` section of the `--report-json` file. It does not replace the technical reports. It states no costs, deadlines or named owners, because a scan cannot know them.
-
 ## Multi-page scans
 
-`--max-pages <n>` follows same-origin links from the entry page and scans up to `n` pages, one at a time. Every finding lists the routes it occurred on. The same problem on several pages is reported once, with each piece of evidence followed by the pages it was found on, and with separate fixes listed apart when pages need different changes, and a layout result that reads the same on desktop and mobile is reported once for both. The default is 1, which keeps PR checks fast.
+`--max-pages <n>` follows same-origin links from the entry page and scans up to `n` pages, one at a time. Every finding lists the routes it occurred on. The same problem on several pages, or on desktop and mobile, is reported once, with every element and the pages it was found on. Problems that need different fixes are separate findings. The default is 1, which keeps PR checks fast.
 
-The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered.
+When there are more links than the limit, pages are chosen by **page type**, so hundreds of articles do not use it all up. Addresses with the same pattern are one type (`/quote/*`, `/markets/article/*`): an ID, a code or a headline counts as `*`, as do ten or more different names under one section. One page of each type found is scanned before a second of any. Top-level pages go first, then the types with the most addresses, then the one found first, so the same links give the same pages. The report says how many of the types found were covered. Pages of one type can still differ.
+
+The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered. A screen such as `#/orders` or `#SalesOrder-display` can be scanned by giving its full address as the URL.
 
 ## PDF QA sign-off certificate
 
-`--pdf [path]` writes an A4 PDF (default `bydor-certificate.pdf`). Page one is the certificate: target, pages scanned, UTC timestamp, Git commit and branch (in CI), PASS/FAIL verdict, severity counts and sign-off lines. The full findings follow. The certificate shows FAIL whenever there is a critical finding, even with `fail-on: none`.
+`--pdf [path]` writes an A4 PDF (default `bydor-certificate.pdf`). Page one is the certificate: target, pages scanned, UTC timestamp, Git commit and branch (in CI), PASS/FAIL verdict, severity counts and sign-off lines. The findings follow: for each, the page and element, then one fix. Each finding names every element and page it was seen on, with one fix; problems that need different fixes are separate findings. The HTML report is laid out the same way. The certificate shows FAIL whenever there is a critical finding, even with `fail-on: none`.
 
 See [LOCAL_TESTING.md](LOCAL_TESTING.md) for more options and allowlisting.
 
@@ -276,7 +306,7 @@ Scan pages behind a login with **one** of these. Use a dedicated low-privilege t
 
 ```bash
 npx playwright codegen --save-storage=auth-state.json https://app.example.com/login
-npm run test:local -- https://app.example.com/dashboard --auth-state auth-state.json --max-pages 10
+npm run test:local -- https://app.example.com/dashboard --framework web --auth-state auth-state.json --max-pages 10
 ```
 
 The file holds live session cookies: never commit it, and refresh it when the session expires.
@@ -285,12 +315,14 @@ The file holds live session cookies: never commit it, and refresh it when the se
 
 ```bash
 export BYDOR_LOGIN_URL=https://app.example.com/login BYDOR_USERNAME=qa@example.com BYDOR_PASSWORD=...
-npm run test:local -- https://app.example.com/dashboard --max-pages 10
+npm run test:local -- https://app.example.com/dashboard --framework web --max-pages 10
 ```
 
 Action inputs: `auth-state`, or `login-url`, `login-username`, `login-password`. CAPTCHA, MFA and two-step logins need a saved session. Sessions kept only in `sessionStorage` are not supported.
 
 Bydor redacts the password, cookie values and stored tokens from logs and reports. Reports can still contain other text from private pages, so share them accordingly. The crawler follows links while signed in, so scan staging, or an account that cannot change anything.
+
+A report of a signed-in scan says **Scanned signed in**. A page that answers 403 to the signed-in account is reported as *access refused* (a warning): that page was not checked, which is correct if the account should not open it. A 401 still fails, because the session did not count.
 
 ## Slack, Microsoft Teams and JSON alerts
 

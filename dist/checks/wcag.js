@@ -13,9 +13,6 @@ const playwright_1 = require("@axe-core/playwright");
 const async_1 = require("../utils/async");
 exports.WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const AXE_TIMEOUT_MS = 45_000;
-const MAX_RULE_FINDINGS = 20;
-const MAX_SELECTORS = 3;
-const MAX_ELEMENTS = 5;
 /** "wcag253" is success criterion 2.5.3 of the W3C standard. */
 const criterion = (tags = []) => tags.map((t) => /^wcag(\d)(\d)(\d+)$/.exec(t)).find(Boolean)?.slice(1).join('.');
 /** One selector per node. Targets inside iframes or shadow roots are arrays, which axe nests. */
@@ -54,7 +51,7 @@ async function withoutSymbolMismatches(page, violations) {
 }
 /** What to change, for the rules met most often. Anything else points to the rule's guidance. */
 const FIXES = {
-    [LABEL_RULE]: 'Make the aria-label include the words shown on the element.',
+    [LABEL_RULE]: 'Make each control’s name include the words it shows (rewrite or remove its aria-label).',
     'color-contrast': 'Make the text darker or its background lighter until the contrast ratio passes.',
     'image-alt': 'Add alt text that says what the picture shows (alt="" if it is only decoration).',
     'link-name': 'Give the link text, or an aria-label saying where it goes.',
@@ -64,7 +61,7 @@ const FIXES = {
     'document-title': 'Add a <title> that names the page.',
     'html-has-lang': 'Add the page language, such as <html lang="en">.',
 };
-const fixFor = (rule) => FIXES[rule] ?? 'Follow the guidance link for this rule.';
+const fixFor = (rule) => FIXES[rule] ?? 'Fix as the rule guidance describes.';
 /**
  * Says what each element is in words a person can find on the page ("Header link shows …"), not by its styling classes.
  * Text is quoted only from links and buttons, and never on a signed-in or HIPAA scan, where it can name a person.
@@ -80,7 +77,7 @@ async function describeElements(page, violations, quote) {
         }
         catch { /* a selector into a frame or shadow root */ }
         if (!el)
-            return { text: '', fix: '' };
+            return '';
         const tag = el.tagName.toLowerCase();
         const role = el.getAttribute('role');
         const kind = tag === 'a' || role === 'link' ? 'link' : tag === 'button' || role === 'button' ? 'button'
@@ -91,65 +88,28 @@ async function describeElements(page, violations, quote) {
         const shows = quote && (kind === 'link' || kind === 'button') ? short(el.innerText) : '';
         const label = quote && (kind === 'link' || kind === 'button') ? short(el.getAttribute('aria-label') ?? '') : '';
         if (mismatch && shows && label)
-            return {
-                text: `${name} shows “${shows}” but is named “${label}”`,
-                fix: `Remove aria-label="${label}" so the words on screen become the name, or rewrite it to include them.`,
-            };
-        return { text: shows ? `${name} “${shows}”` : label ? `${name} named “${label}”` : `${name} (\`${selector}\`)`, fix: '' };
+            return `${name} shows “${shows}” but is named “${label}”`;
+        return shows ? `${name} “${shows}”` : label ? `${name} named “${label}”` : `${name} (\`${selector}\`)`;
     }), { targets, quote }), 5_000).catch(() => []);
     let i = 0;
-    return violations.map((v) => ({ ...v, nodes: v.nodes.map((n) => { const d = said[i++]; return { ...n, text: d?.text || undefined, fix: d?.fix || undefined }; }) }));
+    return violations.map((v) => ({ ...v, nodes: v.nodes.map((n) => ({ ...n, text: said[i++] || undefined })) }));
 }
 /** Turns axe violations into findings. Pure, so it can be tested without a browser. */
 function violationsToFindings(violations, location) {
     const out = [];
-    const counts = { moderate: 0, minor: 0 };
-    const rules = { moderate: new Set(), minor: new Set() }; // each rule in plain words
-    const blocking = violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+    // One finding per rule, so a reader can choose each. Only critical and serious impacts count against the release.
     for (const v of violations) {
-        if (v.impact === 'critical' || v.impact === 'serious')
-            continue;
-        const k = v.impact === 'moderate' ? 'moderate' : 'minor';
-        counts[k] += v.nodes.length;
-        rules[k].add(v.help.replace(/^Ensures? /, ''));
-    }
-    for (const v of blocking.slice(0, MAX_RULE_FINDINGS)) {
-        const elements = [...new Set(v.nodes.map((n) => `${n.text ?? `\`${selectorOf(n.target)}\``}. Fix: ${n.fix ?? fixFor(v.id)}`))];
-        const limit = v.nodes.some((n) => n.text) ? MAX_ELEMENTS : MAX_SELECTORS;
-        const listed = elements.slice(0, limit).map((e) => `• ${e}`);
-        if (elements.length > limit)
-            listed.push(`(+${elements.length - limit} more)`);
+        const elements = [...new Set(v.nodes.map((n) => n.text ?? `\`${selectorOf(n.target)}\``))];
         const wcag = criterion(v.tags);
-        const critical = v.impact === 'critical';
         out.push({
             id: 'a11y/wcag-violation',
             category: 'a11y',
-            severity: critical ? 'critical' : 'warning',
+            severity: v.impact === 'critical' ? 'critical' : v.impact === 'serious' ? 'warning' : 'info',
             title: `WCAG: ${v.help}`,
-            detail: `${wcag ? `WCAG ${wcag}, rule` : 'Rule'} \`${v.id}\` (${v.impact}), ${v.nodes.length} element(s). Guidance: ${v.helpUrl}\n${listed.join('\n')}`,
-            remediation: `Fix the listed elements. Guidance and examples: ${v.helpUrl}`,
+            detail: elements.join('\n'),
+            items: elements.map((what) => ({ what })),
+            remediation: `${fixFor(v.id)} Rule \`${v.id}\`${wcag ? ` (WCAG ${wcag})` : ''}: ${v.helpUrl.split('?')[0]}`,
             location,
-        });
-    }
-    if (blocking.length > MAX_RULE_FINDINGS) {
-        out.push({
-            id: 'a11y/wcag-violation', category: 'a11y', severity: 'warning',
-            title: `WCAG: ${blocking.length - MAX_RULE_FINDINGS} more rule(s) violated`,
-            detail: 'Only the first rules are listed individually. Run axe directly for the full list.',
-            remediation: 'Fix the listed rules first, then re-run the scan.', location,
-        });
-    }
-    const minor = counts.moderate + counts.minor;
-    if (minor) {
-        const parts = [
-            counts.moderate ? `${counts.moderate} moderate element(s): ${[...rules.moderate].sort().join('; ')}` : '',
-            counts.minor ? `${counts.minor} minor element(s): ${[...rules.minor].sort().join('; ')}` : '',
-        ].filter(Boolean);
-        out.push({
-            id: 'a11y/wcag-summary', category: 'a11y', severity: 'info',
-            title: 'Lower-impact WCAG issues (not blocking)',
-            detail: `${parts.join('. ')}.`,
-            remediation: 'Review these when convenient; they do not affect the gate.', location,
         });
     }
     if (!out.length) {

@@ -7,7 +7,9 @@ import { generateHtmlReport } from '../src/html-reporter';
 import { renderMarkdown } from '../src/reporter';
 import { buildJsonPayload } from '../src/webhook-reporter';
 import type { Visit } from '../src/types';
-import { html, ids, noCheckErrors, ofCategory, scanRoutes, serve, type Handler } from './helpers';
+import { html, ids, noCheckErrors, ofCategory, scanRoutes as scanAs, serve, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: 'fiori', ...opts });
 
 const SRV = '/sap/opu/odata/sap/ZORDER_SRV';
 const EDMX = '<?xml version="1.0"?><edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx"><edmx:DataServices><Schema Namespace="ZORDER_SRV"/></edmx:DataServices></edmx:Edmx>';
@@ -45,7 +47,7 @@ const BUSY = (ms: number | null) => shell('', `<div id="layer" class="sapUiBlock
 test('ui5: a delayed busy indicator is awaited before anything is judged', async () => {
   await onPage({ '/': BUSY(1200) }, async (page, visit) => {
     assert.equal(await page.$('#rendered'), null, 'the view is not rendered yet');
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.deepEqual([visit.ui5?.detected, visit.ui5?.settled, visit.ui5?.version], [true, true, '1.120.0']);
     assert.ok(visit.ui5!.waitedMs >= 700, `waited ${visit.ui5!.waitedMs}ms`);
     assert.ok(visit.ui5!.waitedMs < 5_000);
@@ -56,7 +58,7 @@ test('ui5: a delayed busy indicator is awaited before anything is judged', async
 test('ui5: a page that never settles is released after the time limit and says so', async () => {
   await onPage({ '/': BUSY(null) }, async (_page, visit) => {
     const t0 = Date.now();
-    await prepareUi5(visit, 'auto', 900);
+    await prepareUi5(visit, false, 900);
     assert.equal(visit.ui5?.settled, false);
     assert.equal(visit.ui5?.detected, true);
     assert.ok(Date.now() - t0 < 5_000, `took ${Date.now() - t0}ms`);
@@ -66,14 +68,14 @@ test('ui5: a page that never settles is released after the time limit and says s
 test('ui5: idle pages settle quickly, and the official RecordReplay wait is used when present', async () => {
   const idle = shell('', `<script>${MOCK}</script>`);
   await onPage({ '/': idle }, async (_p, visit) => {
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.equal(visit.ui5?.settled, true);
     assert.ok(visit.ui5!.waitedMs < 1_500, `${visit.ui5!.waitedMs}ms`);
   });
   const rr = shell('', `<script>${MOCK}
     window.sap.ui.require = function (a, cb) { if (typeof a === 'string') return undefined; setTimeout(function () { cb({ waitForUI5: function (o) { window.__rrOpts = o; return new Promise(function (r) { setTimeout(r, 700); }); } }); }, 20); };</script>`);
   await onPage({ '/': rr }, async (page, visit) => {
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.ok(visit.ui5!.waitedMs >= 600, `${visit.ui5!.waitedMs}ms`);
     const opts = await page.evaluate(() => (window as unknown as { __rrOpts: { timeout: number } }).__rrOpts);
     assert.ok(typeof opts.timeout === 'number' && opts.timeout > 0 && opts.timeout <= 4_000, JSON.stringify(opts));
@@ -83,11 +85,11 @@ test('ui5: idle pages settle quickly, and the official RecordReplay wait is used
 
 test('ui5: a broken or silent RecordReplay never hangs the scan', async () => {
   const throwing = shell('', `<script>${MOCK} window.sap.ui.require = function () { throw new Error('nope'); };</script>`);
-  await onPage({ '/': throwing }, async (_p, visit) => { await prepareUi5(visit, 'auto'); assert.equal(visit.ui5?.settled, true); });
+  await onPage({ '/': throwing }, async (_p, visit) => { await prepareUi5(visit, false); assert.equal(visit.ui5?.settled, true); });
   const silent = shell('', `<script>${MOCK} window.sap.ui.require = function () {};</script>`);
   await onPage({ '/': silent }, async (_p, visit) => {
     const t0 = Date.now();
-    await prepareUi5(visit, 'auto', 1_500);
+    await prepareUi5(visit, false, 1_500);
     assert.equal(visit.ui5?.settled, true, 'the DOM confirmation still gets its turn');
     assert.ok(Date.now() - t0 < 4_000, `${Date.now() - t0}ms`);
   });
@@ -95,17 +97,17 @@ test('ui5: a broken or silent RecordReplay never hangs the scan', async () => {
 
 test('ui5: detection by sap-ui-core.js tag, by window.sap.ui, by traffic, and never on ordinary pages', async () => {
   await onPage({ '/': shell('<script id="sap-ui-bootstrap" src="/resources/sap-ui-core.js"></script>', '') }, async (_p, visit) => {
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.equal(visit.ui5?.detected, true, 'a script tag is enough even if the file failed to load');
     assert.equal(visit.ui5?.version, undefined);
   });
-  await onPage({ '/': shell('', `<script>${MOCK}</script>`) }, async (_p, visit) => { await prepareUi5(visit, 'auto'); assert.equal(visit.ui5?.detected, true); });
+  await onPage({ '/': shell('', `<script>${MOCK}</script>`) }, async (_p, visit) => { await prepareUi5(visit, false); assert.equal(visit.ui5?.detected, true); });
   await onPage({ '/': shell('', '<p>plain</p>') }, async (page, visit) => {
     (visit as { requests: unknown[] }).requests.push({ url: 'https://erp.test/resources/sap-ui-core.js' });
     let evaluated = 0;
     const real = page.evaluate.bind(page);
     (page as unknown as { evaluate: unknown }).evaluate = (...a: unknown[]) => { evaluated++; return (real as (...x: unknown[]) => unknown)(...a); };
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.equal(visit.ui5?.detected, true, 'seen in traffic');
     assert.ok(evaluated >= 1);
   });
@@ -113,7 +115,7 @@ test('ui5: detection by sap-ui-core.js tag, by window.sap.ui, by traffic, and ne
   const next = '<!doctype html><html lang="en"><head><title>x</title></head><body><div id="__next"><main><h1>Next</h1></main></div><script id="__NEXT_DATA__" type="application/json">{"props":{}}</script></body></html>';
   await onPage({ '/': next }, async (_p, visit, hits) => {
     const t0 = Date.now();
-    await prepareUi5(visit, 'auto');
+    await prepareUi5(visit, false);
     assert.deepEqual(visit.ui5, { detected: false, settled: true, waitedMs: 0 });
     assert.ok(Date.now() - t0 < 1_500);
     assert.deepEqual(hits.filter((u) => u.startsWith('/sap') || u.includes('sap-ui')), []);
@@ -122,7 +124,7 @@ test('ui5: detection by sap-ui-core.js tag, by window.sap.ui, by traffic, and ne
 
 test('ui5: --framework fiori forces detection on a non-SAP page without waiting long', async () => {
   await onPage({ '/': '<!doctype html><html lang="en"><head><title>x</title></head><body><p>plain</p></body></html>' }, async (_p, visit) => {
-    await prepareUi5(visit, 'fiori');
+    await prepareUi5(visit, true);
     assert.equal(visit.ui5?.detected, true);
     assert.equal(visit.ui5?.settled, true);
     assert.ok(visit.ui5!.waitedMs < 2_000);
@@ -133,7 +135,7 @@ test('ui5: --framework fiori forces detection on a non-SAP page without waiting 
 
 test('e2e: a React/Next.js page keeps fiori-hygiene dormant (no SAP requests, no fiori findings)', async () => {
   const next = '<!doctype html><html lang="en"><head><title>Next</title></head><body><div id="__next"><main><h1>Next app</h1><p>Hello</p></main></div><script id="__NEXT_DATA__" type="application/json">{"props":{}}</script></body></html>';
-  const { result, fixture } = await scanRoutes({ '/': (_q, res) => html(res, next) }, '/');
+  const { result, fixture } = await scanRoutes({ '/': (_q, res) => html(res, next) }, '/', { framework: 'web' });
   assert.deepEqual(noCheckErrors(result), []);
   assert.deepEqual(ofCategory(result, 'fiori'), [], 'not even a pass entry');
   assert.deepEqual(fixture.hits.map((h) => h.url).filter((u) => /^\/sap|sap-ui|\$metadata|\$batch/.test(u)), [], 'no SAP traffic of any kind');
@@ -261,4 +263,20 @@ test('e2e: scans of one fixture agree with each other (no flakiness in settle or
   const runs = await Promise.all([1, 2, 3].map(() => scanRoutes(VULN(), '/')));
   const sets = runs.map((r) => JSON.stringify(ids(ofCategory(r.result, 'fiori'))));
   assert.equal(new Set(sets).size, 1, sets.join('\n'));
+});
+
+test('e2e: a UI5 page scanned as web is warned about, and no SAP check runs', async () => {
+  const { result } = await scanRoutes(VULN(), '/', { framework: 'web' });
+  assert.deepEqual(ofCategory(result, 'fiori'), []);
+  assert.deepEqual(result.findings.filter((f) => f.id === 'scan/framework-not-named').map((f) => [f.severity, f.title]), [['warning', 'SAP Fiori was seen but its checks did not run']]);
+});
+
+test('e2e: a switched-off check does not run and the report says so', async () => {
+  const { result } = await scanRoutes(VULN(), '/', { disabledChecks: ['fiori-hygiene', 'headers'] });
+  assert.deepEqual(ofCategory(result, 'fiori'), []);
+  assert.deepEqual(ofCategory(result, 'headers'), []);
+  const off = result.findings.find((f) => f.id === 'scan/checks-off')!;
+  assert.equal(off.severity, 'info');
+  assert.match(off.detail, /fiori-hygiene, headers/);
+  assert.ok(!result.findings.some((f) => f.id === 'scan/framework-not-named'), 'a named framework is not warned about');
 });

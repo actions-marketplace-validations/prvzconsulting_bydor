@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkWcag, selectorOf, violationsToFindings, WCAG_TAGS, type AxeViolation } from '../src/checks/wcag';
 import { pageCheckOrder } from '../src/scanner';
-import { fakeContext, html, ids, noCheckErrors, scanRoutes } from './helpers';
+import { fakeContext, html, ids, noCheckErrors, scanRoutes as scanAs, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['wcag'], ...opts });
 import type { Finding } from '../src/types';
 
 const wcag = (findings: Finding[]) => findings.filter((f) => f.category === 'a11y');
@@ -35,19 +37,18 @@ test('wcag: severity mapping, evidence and summaries', () => {
     v('no-impact', null, [['d']]),
   ], 'https://x.test/');
   const rows = out.map((f) => [f.id, f.severity]);
-  assert.deepEqual(rows, [['a11y/wcag-violation', 'critical'], ['a11y/wcag-violation', 'warning'], ['a11y/wcag-summary', 'info']]);
-  const [crit, serious, summary] = out;
-  assert.match(crit.detail, /Rule `image-alt` \(critical\), 2 element\(s\)\..*\n• `img\.logo`\. Fix:.*\n• `#hero > img`/s);
-  assert.match(crit.detail, /https:\/\/dequeuniversity\.com\/rules\/axe\/4\.10\/image-alt/);
+  assert.deepEqual(rows, [['a11y/wcag-violation', 'critical'], ['a11y/wcag-violation', 'warning'], ['a11y/wcag-violation', 'info'], ['a11y/wcag-violation', 'info'], ['a11y/wcag-violation', 'info']]);
+  const [crit, serious] = out;
+  assert.equal(crit.detail, '`img.logo`\n`#hero > img`');
+  assert.match(crit.remediation, /Rule `image-alt`.*https:\/\/dequeuniversity\.com\/rules\/axe\/4\.10\/image-alt/);
   assert.equal(crit.title, 'WCAG: Help for image-alt');
-  assert.match(serious.detail, /\(serious\)|\(color-contrast\)|`color-contrast`/);
-  assert.match(summary.detail, /2 moderate element\(s\): Help for some-moderate\. 2 minor element\(s\): Help for no-impact; Help for some-minor/);
+  assert.match(serious.remediation, /Rule `color-contrast`/);
   assert.ok(out.every((f) => f.category === 'a11y' && f.location === 'https://x.test/'));
 });
 
 test('wcag: moderate and minor issues alone never fail or warn', () => {
   const out = violationsToFindings([v('m', 'moderate', [['x']]), v('n', 'minor', [['y']])]);
-  assert.deepEqual(out.map((f) => f.severity), ['info']);
+  assert.deepEqual(out.map((f) => f.severity), ['info', 'info']);
 });
 
 test('wcag: no violations is a pass, and only a pass', () => {
@@ -61,15 +62,14 @@ test('wcag: selectors from iframes and shadow roots are flattened and long ones 
   assert.equal(selectorOf(['host', ['shadow', 'x']]), 'host >> shadow >> x');
   assert.ok(selectorOf(['x'.repeat(500)]).length <= 100);
   const many = violationsToFindings([v('label', 'critical', Array.from({ length: 10 }, (_, i) => [`#f${i}`]))]);
-  assert.match(many[0].detail, /, 10 element\(s\)\..*\n• `#f0`\. Fix:.*\n• `#f1`\. Fix:.*\n• `#f2`\. Fix:.*\n\(\+7 more\)/s);
+  assert.equal(many[0].items?.length, 10);
   const dup = violationsToFindings([v('label', 'critical', [['#a'], ['#a']])]);
-  assert.doesNotMatch(dup[0].detail, /more/);
+  assert.equal(dup[0].items?.length, 1);
 });
 
-test('wcag: a flood of rules is capped, not dropped silently', () => {
+test('wcag: every failing rule gets its own finding', () => {
   const out = violationsToFindings(Array.from({ length: 30 }, (_, i) => v(`rule-${i}`, 'serious', [['x']])));
-  assert.equal(out.filter((f) => /rule-/.test(f.detail)).length, 20);
-  assert.ok(out.some((f) => /10 more rule\(s\) violated/.test(f.title)));
+  assert.equal(out.length, 30);
 });
 
 test('wcag: axe failing to run is reported as info, never as a pass or a failure', async () => {
@@ -87,19 +87,17 @@ test('e2e: missing labels, low contrast and missing alt are found, with rule, im
   const { result } = await scanRoutes({ '/': (_q, res) => html(res, BAD) }, '/');
   assert.deepEqual(noCheckErrors(result), []);
   const found = wcag(result.findings).filter((f) => f.id === 'a11y/wcag-violation');
-  const by = (rule: string) => found.find((f) => f.detail.includes(`\`${rule}\``));
+  const by = (rule: string) => found.find((f) => f.remediation.includes(`\`${rule}\``));
   const alt = by('image-alt')!;
   const label = by('label')!;
   const contrast = by('color-contrast')!;
   assert.equal(alt.severity, 'critical');
   assert.equal(label.severity, 'critical');
   assert.equal(contrast.severity, 'warning');
-  assert.match(alt.detail, /\(critical\)/);
-  assert.match(contrast.detail, /\(serious\)/);
   assert.match(alt.detail, /`img`|`main > img`|img/);
   assert.match(label.detail, /input/);
   assert.match(contrast.detail, /`p`|main > p|p/);
-  for (const f of [alt, label, contrast]) assert.match(f.detail, /https:\/\/dequeuniversity\.com\/rules\/axe\//);
+  for (const f of [alt, label, contrast]) assert.match(f.remediation, /https:\/\/dequeuniversity\.com\/rules\/axe\//);
   assert.equal(wcag(result.findings).some((f) => f.severity === 'pass'), false);
   assert.equal(result.findings.some((f) => f.id === 'a11y/basic-wcag-sanity'), false);
 });
@@ -118,11 +116,11 @@ test('e2e: axe judges the desktop page only, so mobile-only styling is not scann
 
 test('e2e: --compliance a11y runs only accessibility; none and other modules skip it', async () => {
   const route = { '/': (_q: unknown, res: import('node:http').ServerResponse) => html(res, BAD) };
-  const only = (await scanRoutes(route, '/', { compliance: { auto: false, modules: ['a11y'] } })).result;
+  const only = (await scanRoutes(route, '/', { framework: ['wcag'] })).result;
   assert.ok(wcag(only.findings).some((f) => f.severity === 'critical'));
   assert.deepEqual(only.findings.filter((f) => ['pci', 'hipaa', 'gdpr'].includes(f.category)), []);
-  const none = (await scanRoutes(route, '/', { compliance: { auto: false, modules: [] } })).result;
+  const none = (await scanRoutes(route, '/', { framework: [] })).result;
   assert.deepEqual(wcag(none.findings), []);
-  const gdprOnly = (await scanRoutes(route, '/', { compliance: { auto: false, modules: ['gdpr'] } })).result;
+  const gdprOnly = (await scanRoutes(route, '/', { framework: ['gdpr'] })).result;
   assert.deepEqual(wcag(gdprOnly.findings), []);
 });

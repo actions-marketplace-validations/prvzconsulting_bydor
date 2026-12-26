@@ -1,8 +1,9 @@
-/** Renders the executive report, with a sign-off certificate as page one, to an A4 PDF. */
+/** Renders the report, with a sign-off certificate as page one, to an A4 PDF. */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { chromium } from 'playwright';
 import { generateHtmlReport } from './html-reporter';
+import type { ReportChoice } from './report';
 import type { FailOn, ScanResult } from './types';
 
 export interface GitInfo { sha?: string; branch?: string }
@@ -25,18 +26,18 @@ export function gitInfo(env: NodeJS.ProcessEnv = process.env): GitInfo {
   return { sha, branch };
 }
 
-export function generateCertificateHtml(result: ScanResult, failOn: FailOn, git: GitInfo = gitInfo()): string {
-  return generateHtmlReport(result, result.targetUrl, failOn, { certificate: git });
+export function generateCertificateHtml(result: ScanResult, failOn: FailOn, git: GitInfo = gitInfo(), choice: ReportChoice = {}): string {
+  return generateHtmlReport(result, result.targetUrl, failOn, { ...choice, certificate: git });
 }
 
-export async function writePdfCertificate(result: ScanResult, failOn: FailOn, file: string, git?: GitInfo): Promise<string> {
+export async function writePdfCertificate(result: ScanResult, failOn: FailOn, file: string, git?: GitInfo, choice?: ReportChoice): Promise<string> {
   const target = path.resolve(file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
     // The report is static, so scripts stay off.
     const page = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
-    await page.setContent(generateCertificateHtml(result, failOn, git), { waitUntil: 'load' });
+    await page.setContent(generateCertificateHtml(result, failOn, git, choice), { waitUntil: 'load' });
     await page.pdf({ path: target, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
   } finally {
     await browser.close();

@@ -1,6 +1,7 @@
 import type { Check, Finding } from '../types';
 import { isFirstParty } from '../utils/origin';
 import { redactPhi } from '../utils/sensitive';
+import { listed } from '../utils/listed';
 
 interface Rule {
   id: string;
@@ -227,7 +228,7 @@ export const checkSecrets: Check = async (ctx) => {
     const locs = [...e.locations.entries()];
     out.push({
       id: `secrets/${ruleId}`, category: 'secrets', severity: 'critical', title: e.title,
-      detail: locs.slice(0, 3).map(([u, p]) => `\`${p}\` in ${u}`).join('; ') + (locs.length > 3 ? ` (+${locs.length - 3} more)` : ''),
+      ...listed(locs.map(([u, p]) => `\`${p}\` in ${u}`)),
       remediation: REMEDIATION,
       location: locs.map(([u]) => u).join(' '),
     });
@@ -254,7 +255,7 @@ export const checkSecrets: Check = async (ctx) => {
     out.push({
       id: 'secrets/url-query-leak', category: 'secrets', severity,
       title: severity === 'critical' ? 'Sensitive data sent in a request URL query string' : 'Token in a third-party request URL',
-      detail: list.slice(0, 3).join('; ') + (list.length > 3 ? ` (+${list.length - 3} more)` : ''),
+      ...listed(list),
       remediation: severity === 'critical'
         ? 'Never put passwords, tokens or keys in URLs (they land in server, proxy and browser logs). Send them in an HTTPS request body or Authorization header.'
         : 'Confirm this is a short-lived, narrowly scoped signed URL or public token. Otherwise move it out of the URL.',
@@ -275,7 +276,7 @@ export const checkSecrets: Check = async (ctx) => {
     out.push({
       id: 'secrets/console-leak', category: 'secrets', severity: 'critical',
       title: 'Secrets or cookies written to the browser console',
-      detail: list.slice(0, 3).join(' | ') + (list.length > 3 ? ` (+${list.length - 3} more)` : ''),
+      ...listed(list),
       remediation: 'Remove console logging of tokens, passwords and document.cookie from production builds, and rotate anything already logged.',
       location: ctx.targetUrl,
     });
@@ -292,11 +293,11 @@ export const checkSecrets: Check = async (ctx) => {
     doubts.set(where, new Set([...(doubts.get(where) ?? []), ...names]));
   }
   if (doubts.size) {
-    const list = [...doubts].map(([url, names]) => `${[...names].slice(0, 5).map((n) => `\`${n}\``).join(', ')} in ${url}`);
+    const list = [...doubts].map(([url, names]) => `${[...names].map((n) => `\`${n}\``).join(', ')} in ${url}`);
     out.push({
       id: 'secrets/possible-secret', category: 'secrets', severity: 'info',
       title: 'Possible secret in page code, please check',
-      detail: `${list.slice(0, 3).join('; ')}${list.length > 3 ? ` (+${list.length - 3} more files)` : ''}. The name suggests a credential and the value looks random. Bydor cannot tell whether it is one; values are not shown.`,
+      detail: `${list.join('; ')}. The name suggests a credential and the value looks random. Bydor cannot tell whether it is one; values are not shown.`,
       remediation: 'Look at each named value. If it is a private credential, rotate it and move it to the server. If it is meant to be public, allow it with ignoreRules.',
       location: [...doubts.keys()].join(' '),
     });

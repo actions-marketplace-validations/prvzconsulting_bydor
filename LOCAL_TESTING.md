@@ -20,13 +20,15 @@ Decoys that must NOT be flagged: Stripe `pk_live_…` and a Supabase `anon` JWT.
 
 ## 3. Scan it from the CLI
 ```powershell
-npm run test:local -- http://localhost:3000
-npm run test:local -- http://localhost:3000 --fail-on warning --output report.md
-npm run test:local -- https://preview.example.com --headers '{"x-vercel-protection-bypass":"TOKEN"}'
-npm run test:local -- https://staging.example.com --auth user:pass
+npm run test:local -- http://localhost:3000 --framework web
+npm run test:local -- http://localhost:3000 --framework web --fail-on warning --output report.md
+npm run test:local -- https://preview.example.com --framework web --headers '{"x-vercel-protection-bypass":"TOKEN"}'
+npm run test:local -- https://staging.example.com --framework web --auth user:pass
 ```
 Exit codes: `0` pass, `1` gate failed, `2` error. The fixture is expected to **fail** the gate (critical findings).
-You can also exercise the compiled action entrypoint: `$env:'INPUT_TARGET-URL'` is awkward in PowerShell, so use bash: `env "INPUT_TARGET-URL=http://localhost:3000" node dist/index.js`.
+You can also exercise the compiled action entrypoint: `$env:'INPUT_TARGET-URL'` is awkward in PowerShell, so use bash: `env "INPUT_TARGET-URL=http://localhost:3000" "INPUT_FRAMEWORK=web" node dist/index.js`.
+
+`--framework` is required (see the README). Switch a single check off with `--disable-checks secrets,cors`.
 
 ## 4. Pull request check
 `.github/workflows/ci.yml` builds and tests Bydor on every pull request and push to `main`. `.github/workflows/bydor.yml` is a demo you start by hand (Actions > bydor > Run workflow): it starts the fixture, runs the action against `http://localhost:3000`, and the job fails on criticals, which is expected for the fixture. For a real preview, remove the "Start fixture" step, set `target-url` and trigger it on `pull_request` (use `extra-headers` / `basic-auth` secrets for protected previews).
@@ -35,7 +37,7 @@ Notes: PRs from forks get a read-only token, so the comment is skipped with a wa
 
 ## 5. Multi-page scans and PDF certificate
 ```powershell
-npm run test:local -- https://preview.example.com --max-pages 10 --pdf
+npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf
 ```
 The crawler follows same-origin `<a href>` links, one page at a time. It skips downloads and logout, delete, remove and unsubscribe paths. Routes reachable only through buttons or `#/` hash routing are not discovered. Headers and CORS are checked once for the origin; headers are read from the entry page.
 

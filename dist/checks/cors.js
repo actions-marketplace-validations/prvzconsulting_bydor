@@ -5,13 +5,16 @@ const secrets_1 = require("./secrets");
 const async_1 = require("../utils/async");
 const origin_1 = require("../utils/origin");
 const sensitive_1 = require("../utils/sensitive");
+const listed_1 = require("../utils/listed");
 const EVIL_ORIGIN = 'https://bydor-probe.invalid';
 // Salesforce Aura (/aura, /s/sfsites/aura) and Lightning Web Runtime (/webruntime/) endpoints count as APIs too.
 const API_RE = /\/api\/|\/graphql|\/(?:sfsites\/)?aura\/?$|\/webruntime\//i;
 const hasAuth = (r) => !!(r.requestHeaders['authorization'] || r.requestHeaders['cookie'] || r.requestHeaders['x-api-key']);
 const checkCors = async (ctx) => {
     const isApi = (url, type) => ['xhr', 'fetch'].includes(type) && API_RE.test(new URL(url).pathname);
-    const apis = ctx.resources().filter((r) => isApi(r.url, r.resourceType));
+    // Whatever its address looks like, a request the page made to its own site that answered with JSON is an API.
+    const apis = ctx.resources().filter((r) => isApi(r.url, r.resourceType)
+        || (['xhr', 'fetch'].includes(r.resourceType) && /json/i.test(r.contentType) && (0, origin_1.isFirstParty)(r.url, ctx.targetUrl)));
     // Requests that were attempted but never answered (DNS, network, CORS block, timeout).
     const answered = new Set(ctx.visits.flatMap((v) => v.requests).filter((r) => r.responded).map((r) => `${r.method} ${r.url}`));
     const unanswered = new Map();
@@ -28,7 +31,7 @@ const checkCors = async (ctx) => {
         out.push({
             id: 'cors/unreachable', category: 'cors', severity: 'info',
             title: `${list.length} /api or GraphQL request(s) got no response, so CORS could not be verified`,
-            detail: list.slice(0, 5).join('; ') + (list.length > 5 ? ` (+${list.length - 5} more)` : ''),
+            ...(0, listed_1.listed)(list),
             remediation: 'Confirm these hosts are correct and reachable from the scan machine, then re-run.',
             location: [...unanswered.keys()].join(' '),
         });
@@ -36,13 +39,13 @@ const checkCors = async (ctx) => {
     if (apis.length === 0) {
         if (out.length === 0) {
             out.push({
-                id: 'cors/none', category: 'cors', severity: 'pass', title: 'No /api or GraphQL requests discovered',
+                id: 'cors/none', category: 'cors', severity: 'pass', title: 'No API requests discovered',
                 detail: 'Nothing to inspect for CORS/data exposure during page load.', remediation: '—',
             });
         }
         return out;
     }
-    const endpoints = [...new Map(apis.map((r) => [r.url.split('?')[0], r])).values()].slice(0, 10);
+    const endpoints = [...new Map(apis.map((r) => [r.url.split('?')[0], r])).values()];
     const probed = await (0, async_1.mapPool)(endpoints, async_1.PROBE_CONCURRENCY, (r) => {
         const endpoint = r.url.split('?')[0];
         return (0, origin_1.isSameOrigin)(endpoint, ctx.origin) ? ctx.probe(endpoint, { origin: EVIL_ORIGIN }) : Promise.resolve(null);

@@ -16,7 +16,9 @@ import { renderMarkdown } from '../../src/reporter';
 import { buildJsonPayload } from '../../src/webhook-reporter';
 import type { ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
-import { main, runSuite, scan, scanRoutes, serve, tempDir, type Handler, type Recorder, type Scenario } from './lib';
+import { main, runSuite, scan, scanRoutes, serve, tempDir, type Handler, type Recorder, type Scenario, suiteFrameworks } from './lib';
+
+suiteFrameworks('salesforce', 'wcag');
 
 const id18 = (id15: string) => id15 + idChecksum(id15);
 const ROW_IDS = ['a015000000AbCdE', 'a015000000AbCdF', 'a015000000AbCdG'].map(id18);
@@ -119,7 +121,7 @@ const scenarios: Scenario[] = [
       r.lacks(result, 'salesforce/session-cache-hygiene', 'for a guest');
       const cookies = result.findings.filter((f) => f.id === 'headers/cookie-flags');
       r.check('platform cookies are informational, never warnings', cookies.length >= 2 && cookies.every((f) => f.severity === 'info'), JSON.stringify(cookies.map((f) => [f.title, f.severity])), ['headers/cookie-flags']);
-      r.check('the late shadow-DOM image was seen by WCAG (LWR settle waited)', result.findings.some((f) => f.category === 'a11y' && /image-alt/.test(`${f.title} ${f.detail} ${f.location}`)), 'axe ran before the component rendered', ['feature:salesforce-settle']);
+      r.check('the late shadow-DOM image was seen by WCAG (LWR settle waited)', result.findings.some((f) => f.category === 'a11y' && /image-alt/.test(`${f.title} ${f.detail} ${f.remediation} ${f.location}`)), 'axe ran before the component rendered', ['feature:salesforce-settle']);
       r.check('Bydor itself sent no POST', fixture.hits.filter((h) => !['GET', 'HEAD'].includes(h.method)).every((h) => h.headers['x-fixture-page'] === '1'), 'a POST came from Bydor', ['feature:read-only']);
       secretsAbsent(r, result, 'LWR');
     },
@@ -140,7 +142,7 @@ const scenarios: Scenario[] = [
       r.has(result, 'salesforce/debug-mode', 'warning');
       r.has(result, 'salesforce/csp-weak', 'info', '(Aura default)');
       r.lacks(result, 'salesforce/not-settled', 'after body.loading and the spinner clear');
-      r.check('WCAG saw the shadow-DOM image added after the spinner', result.findings.some((f) => f.category === 'a11y' && /image-alt/.test(`${f.title} ${f.detail} ${f.location}`)), 'axe ran too early', ['feature:salesforce-settle']);
+      r.check('WCAG saw the shadow-DOM image added after the spinner', result.findings.some((f) => f.category === 'a11y' && /image-alt/.test(`${f.title} ${f.detail} ${f.remediation} ${f.location}`)), 'axe ran too early', ['feature:salesforce-settle']);
       r.check('CORS discovery covers the Aura endpoint', result.findings.some((f) => f.id === 'cors/wildcard-credentials'), 'cors/wildcard-credentials missing', ['cors/wildcard-credentials']);
       const posts = fixture.hits.filter((h) => !['GET', 'HEAD', 'OPTIONS'].includes(h.method));
       r.check('every POST came from the page, none from Bydor', posts.length >= 1 && posts.every((h) => h.headers['x-fixture-page'] === '1'), JSON.stringify(posts.map((h) => h.method + h.url)), ['feature:read-only']);
@@ -295,11 +297,12 @@ const scenarios: Scenario[] = [
     async run(r) {
       const next = { '/s/': (_q: unknown, res: ServerResponse) => html(res, '<!doctype html><html lang="en"><head><title>Docs</title></head><body><main><h1>Docs</h1><a href="/s/login/SelfRegister">Register</a></main></body></html>'),
         '/s/login/SelfRegister': (_q: unknown, res: ServerResponse) => html(res, '<html><body>register</body></html>') };
-      const { result, fixture } = await scanRoutes(next as never, '/s/');
+      const { result, fixture } = await scanRoutes(next as never, '/s/', { framework: 'web' });
       r.equal('no Salesforce findings on a Next.js-style route', sf(result).length, 0);
       r.check('no Salesforce path was requested', !fixture.hits.some((h) => /SelfRegister|aura|webruntime|shepherd/i.test(h.url)), 'a Salesforce probe was sent');
-      const oneSignal = (await scanRoutes({ '/s/': (_q: unknown, res: ServerResponse) => html(res, '<!doctype html><html lang="en"><head><title>Widgets</title></head><body><main><h1>Widgets</h1><c-widget></c-widget></main></body></html>') } as never, '/s/')).result;
+      const oneSignal = (await scanRoutes({ '/s/': (_q: unknown, res: ServerResponse) => html(res, '<!doctype html><html lang="en"><head><title>Widgets</title></head><body><main><h1>Widgets</h1><c-widget></c-widget></main></body></html>') } as never, '/s/', { framework: 'web' })).result;
       r.equal('one weak signal (a c-* custom element) is not enough to call a page Salesforce', sf(oneSignal).length, 0);
+      r.lacks(oneSignal, 'scan/framework-not-named', 'on one weak signal');
       const forced = (await scanRoutes({ '/s/': (_q: unknown, res: ServerResponse) => html(res, '<!doctype html><html lang="en"><head><title>Docs</title></head><body><main><h1>Docs</h1></main></body></html>') } as never, '/s/', { framework: 'salesforce' })).result;
       r.check('--framework salesforce runs the module on any page', sf(forced).length > 0, 'no Salesforce finding when forced', ['feature:framework-flag']);
       r.has(forced, 'salesforce/ok', 'pass', 'when forced on a page with nothing to report');

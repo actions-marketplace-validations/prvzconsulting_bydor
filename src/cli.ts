@@ -2,13 +2,12 @@ import { parseArgs } from 'node:util';
 import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
 import * as path from 'node:path';
-import { writeExecutiveReport } from './executive-reporter';
 import { generateHtmlReport } from './html-reporter';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
-import { parseBasicAuth, parseCompliance, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
 import { evaluate, renderMarkdown } from './reporter';
 import { runScan } from './scanner';
 import { buildReport } from './api';
@@ -27,28 +26,22 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --teams-webhook <url>  Microsoft Teams alert (or BYDOR_TEAMS_WEBHOOK)
   --webhook-url <url>    Generic JSON alert (or BYDOR_WEBHOOK_URL)
   --notify-on <when>     fail (default) | all. Alias: --slack-on
-  --compliance <list>    auto (default) | none | comma list of pci, hipaa, gdpr, a11y. A named list forces
-                         those checks on every page and skips the rest. Hygiene checks, not certification.
-                           pci    PCI-DSS v4.0 checkout hygiene     hipaa  HIPAA portal hygiene + PHI masking
-                           gdpr   pre-consent trackers (passive)    a11y   WCAG 2.0/2.1/2.2 A+AA via axe-core
-  --fast                 Quick check: desktop viewport only, 5s ceiling on stalled waits (for development)
-  --block-private-networks  Refuse targets, and block every connection, on private/loopback/link-local addresses
-  --report-json <file>   Write the web-UI report (plain summary, how-to-fix steps and a snippet on every finding)
-  --framework <mode>     auto (default) | fiori | salesforce | ai. SAP Fiori / SAPUI5 and Salesforce Experience Cloud
-                         checks run automatically when the framework is detected; a name forces that one.
+  --framework <name>     Required: web | salesforce | fiori | ai | hipaa | pci | gdpr | wcag, or a comma list.
+                         Basic checks always run; anything else runs only when named. 'web' adds nothing.
+                         pci (PCI-DSS), hipaa, gdpr, wcag (WCAG 2.x): technical checks, not certification.
+                         fiori is SAP Fiori / SAPUI5; salesforce is Experience Cloud / LWC.
+  --disable-checks <a,b> Switch single checks off for this scan. The report lists them.
   --openapi <path|url>   OpenAPI 3 / Swagger 2 JSON: run read-only API QA checks on its GET operations
   --config <path>        Allowlist file (default .bydor.json)
   --output <file>        Also write the Markdown report to this file
   --html [path]          Write a self-contained HTML report (default bydor-report.html)
   --open                 Write bydor-report.html (unless --html path given) and open it in the default browser
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
-  --executive [path]     Write the report for non-technical readers (default bydor-executive.html; a .pdf name writes a PDF)
-  --run-by <name>        Name printed on the executive report
   -h, --help
 Exit code: 0 pass, 1 gate failed, 2 error.`;
 
 const DEFAULT_HTML = 'bydor-report.html';
-const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf', '--executive': 'bydor-executive.html' };
+const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf' };
 
 /** Lets `--html` and `--pdf` be used without a value: insert the default path if the next token is absent, a flag, or the URL. */
 function normalizeArgv(argv: string[]): string[] {
@@ -81,12 +74,10 @@ async function main(): Promise<number> {
       output: { type: 'string' },
       html: { type: 'string' },
       pdf: { type: 'string' },
-      executive: { type: 'string' },
-      'run-by': { type: 'string' },
       'max-pages': { type: 'string' },
       openapi: { type: 'string' },
-      compliance: { type: 'string' },
       framework: { type: 'string' },
+      'disable-checks': { type: 'string' },
       'auth-state': { type: 'string' },
       fast: { type: 'boolean' },
       'block-private-networks': { type: 'boolean' },
@@ -122,8 +113,8 @@ async function main(): Promise<number> {
     extraHeaders: parseHeaders(values.headers),
     basicAuth: parseBasicAuth(values.auth),
     maxPages: parseMaxPages(values['max-pages']),
-    compliance: parseCompliance(values.compliance),
-    framework: parseFramework(values.framework),
+    frameworks: parseFramework(values.framework),
+    disabledChecks: parseDisabledChecks(values['disable-checks']),
     fast: values.fast,
     blockPrivateNetworks: values['block-private-networks'],
     config: loadConfig(values.config as string),
@@ -134,7 +125,7 @@ async function main(): Promise<number> {
     throw e;
   });
   if (values['report-json']) {
-    fs.writeFileSync(values['report-json'], JSON.stringify(buildReport(result, new Date(), { failOn, runBy: values['run-by'] }), null, 2));
+    fs.writeFileSync(values['report-json'], JSON.stringify(buildReport(result), null, 2));
     console.error(`[bydor] JSON report: ${path.resolve(values['report-json'])}`);
   }
   const md = renderMarkdown(result, failOn);
@@ -147,7 +138,6 @@ async function main(): Promise<number> {
     if (values.open) openInBrowser(htmlPath);
   }
   if (values.pdf) console.error(`[bydor] PDF certificate: ${await writePdfCertificate(result, failOn, values.pdf)}`);
-  if (values.executive) console.error(`[bydor] executive report: ${await writeExecutiveReport(result, values.executive, { failOn, runBy: values['run-by'] })}`);
   await notify(result);
   return evaluate(result.findings, failOn).failed ? 1 : 0;
 }

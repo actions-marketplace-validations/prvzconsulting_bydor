@@ -36,7 +36,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const core = __importStar(require("@actions/core"));
 const fs = __importStar(require("node:fs"));
 const path = __importStar(require("node:path"));
-const executive_reporter_1 = require("./executive-reporter");
 const html_reporter_1 = require("./html-reporter");
 const config_1 = require("./config");
 const auth_1 = require("./auth");
@@ -81,7 +80,8 @@ async function main() {
         });
         return (0, scanner_1.runScan)({
             openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, auth,
-            compliance: (0, options_1.parseCompliance)(core.getInput('compliance')), framework: (0, options_1.parseFramework)(core.getInput('framework')),
+            frameworks: (0, options_1.parseFramework)(core.getInput('framework')),
+            disabledChecks: (0, options_1.parseDisabledChecks)(core.getInput('disable-checks')),
             log: (m) => core.info(m),
         });
     })().catch(async (e) => {
@@ -107,17 +107,6 @@ async function main() {
         }
         catch (e) {
             core.warning(`Could not write PDF certificate: ${e.message}`);
-        }
-    }
-    const executivePath = core.getInput('executive-report');
-    if (executivePath) {
-        try {
-            const written = await (0, executive_reporter_1.writeExecutiveReport)(result, executivePath, { failOn, runBy: core.getInput('run-by') || process.env.GITHUB_ACTOR });
-            core.setOutput('executive-report', written);
-            core.info(`Executive report written to ${written}`);
-        }
-        catch (e) {
-            core.warning(`Could not write executive report: ${e.message}`);
         }
     }
     await notify(result);

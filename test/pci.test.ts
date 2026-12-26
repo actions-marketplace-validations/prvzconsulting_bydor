@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkPaymentHygiene, isRawCardInput } from '../src/checks/payment-hygiene';
-import { fakeContext, html, ids, noCheckErrors, request, scanRoutes } from './helpers';
+import { fakeContext, html, ids, noCheckErrors, request, scanRoutes as scanAs, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['pci'], ...opts });
 import type { Finding } from '../src/types';
 
 const field = (attr: string, value: string) => ({ name: '', id: '', autocomplete: '', placeholder: '', [attr]: value });
@@ -114,8 +116,8 @@ test('e2e: promo code, gift card, loyalty id and zip inputs are not flagged', as
 
 test('e2e: --compliance gating on a checkout page', async () => {
   const route = { '/checkout': (_q: unknown, res: import('node:http').ServerResponse) => html(res, CHECKOUT('<input name="card_number" aria-label="Card number">')) };
-  const off = (await scanRoutes(route, '/checkout', { compliance: { auto: false, modules: ['gdpr'] } })).result;
+  const off = (await scanRoutes(route, '/checkout', { framework: ['gdpr'] })).result;
   assert.deepEqual(pci(off.findings), []);
-  const on = (await scanRoutes(route, '/checkout', { compliance: { auto: false, modules: ['pci'] } })).result;
+  const on = (await scanRoutes(route, '/checkout', { framework: ['pci'] })).result;
   assert.deepEqual(ids(pci(on.findings)), ['payment/raw-card-input:critical']);
 });

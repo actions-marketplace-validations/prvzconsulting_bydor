@@ -143,7 +143,7 @@ test('fiori: $metadata exposure, observed or probed, and never a false alarm for
   const many = Array.from({ length: 12 }, (_, i) => res(`${ORIGIN}/sap/opu/odata/sap/Z${i}_SRV/Set`, { requestHeaders: { cookie: 'S=1' } }));
   const probed: string[] = [];
   await run(many, { probe: async (p) => { probed.push(p); return null; } });
-  assert.equal(probed.length, 10, 'probe count is capped: at most 5 services, each probed for $metadata and the service document');
+  assert.equal(probed.length, 24, 'every service seen is checked: its $metadata and its service document');
   const other = res('https://cdn.other.test/sap/opu/odata/sap/ZX_SRV/Set', { requestHeaders: { cookie: 'S=1' } });
   const none: string[] = [];
   await run([other], { probe: async (p) => { none.push(p); return null; } });

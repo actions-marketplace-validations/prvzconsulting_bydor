@@ -1,6 +1,6 @@
 import { chromium, type BrowserContext, type Page, type Request } from 'playwright';
-import { COMPLIANCE_MODULES, type BydorConfig, type CapturedRequest, type CapturedResponse, type Check, type ComplianceModule, type ComplianceSelection, type Finding, type Framework, type ScanContext, type ScanResult, type Visit } from './types';
-import { problemTitle } from './utils/titles';
+import { type BydorConfig, type CapturedRequest, type CapturedResponse, type Check, type ComplianceModule, type Finding, type Framework, type ScanContext, type ScanResult, type Visit } from './types';
+import { mergeFindings } from './merge';
 import { applyConfig } from './config';
 import { authSecrets, hasVisiblePasswordField, loadStorageState, performLogin, scrub, type AuthOptions, type StorageState } from './auth';
 import { extractLinks, Frontier, sameSite } from './crawler';
@@ -15,17 +15,25 @@ import { checkHipaaHygiene } from './checks/hipaa-hygiene';
 import { checkPaymentHygiene } from './checks/payment-hygiene';
 import { AD_TRACKERS, checkPrivacyA11y } from './checks/privacy-a11y';
 import { checkWcag } from './checks/wcag';
-import { checkFioriHygiene, prepareUi5 } from './checks/fiori-hygiene';
-import { checkSalesforceHygiene, prepareSalesforce } from './checks/salesforce-hygiene';
-import { checkAiHygiene, prepareAi } from './checks/ai-hygiene';
+import { checkFioriHygiene, detectUi5, prepareUi5 } from './checks/fiori-hygiene';
+import { checkSalesforceHygiene, detectSalesforce, prepareSalesforce } from './checks/salesforce-hygiene';
+import { checkAiHygiene, detectAi, prepareAi } from './checks/ai-hygiene';
+import { complianceFor } from './options';
 import { maskFinding, maskSensitive } from './utils/phi-mask';
 import { withTimeout } from './utils/async';
-import { isSameOrigin } from './utils/origin';
+import { isFirstParty, isSameOrigin } from './utils/origin';
 import { assertPublicUrl, guardedFetch, GUARD_BROWSER_ARGS, startNetworkGuard, type GuardOptions, type NetworkGuard } from './utils/network-guard';
 import { scopeHeaders } from './utils/origin-headers';
 import { createProber, CREDENTIAL_HEADER } from './utils/probe';
 
+/** Says how a crawl picked its pages. Keep it true to Frontier in crawler.ts. */
+const pageSelection = (limit: number, types: { covered: number; found: number }) => `Page selection: same-origin links grouped into page types by address pattern and sampled evenly across types in a fixed order (top-level pages first, then the types with the most addresses), up to ${limit} pages; ${types.covered} of ${types.found} page types found were covered. Routes are normalised and de-duplicated; sign-out, delete and cart actions and file downloads are excluded.`;
+
+export interface ScanProgress { done: number; max: number; findings: Finding[] }
+
 export interface ScanOptions {
+  /** Called after each page with what has been found so far. */
+  onPage?: (progress: ScanProgress) => void;
   targetUrl: string;
   extraHeaders: Record<string, string>;
   basicAuth?: { username: string; password: string };
@@ -37,10 +45,11 @@ export interface ScanOptions {
   /** Sign in before scanning. */
   auth?: AuthOptions;
   log?: (msg: string) => void;
-  /** Which compliance modules run. Default: all, each deciding from the page whether it applies. */
-  compliance?: ComplianceSelection;
-  /** `fiori` or `salesforce` forces that framework's checks; `auto` (default) runs each only when it is detected. */
-  framework?: Framework;
+  /** What to check the site as. Basic checks always run; anything else runs only when named here. */
+  /** Required from users (CLI, Action, API); only internal callers may leave it out. */
+  frameworks?: Framework[];
+  /** Names of checks (CHECK_NAMES) switched off for this scan. The report says which. */
+  disabledChecks?: string[];
   /** Hard limit for the whole scan. Default 5 minutes plus 1 minute per page. */
   deadlineMs?: number;
   /** Refuse targets, and every connection, that resolve to private, loopback or link-local addresses (SSRF guard for web UIs). */
@@ -63,7 +72,7 @@ const BODY_TIMEOUT_MS = 5_000;
 const TEXTUAL = /json|javascript|ecmascript|text\/|html|xml|multipart\/mixed/i;
 const BODY_TYPES = new Set(['document', 'script', 'xhr', 'fetch']);
 
-type NamedCheck = { name: string; category: Finding['category']; run: Check; module?: ComplianceModule };
+type NamedCheck = { name: string; category: Finding['category']; run: Check; module?: ComplianceModule; framework?: Framework };
 /** Run against every scanned page. */
 const PAGE_CHECKS: NamedCheck[] = [
   { name: 'secrets', category: 'secrets', run: checkSecrets },
@@ -75,12 +84,9 @@ const PAGE_CHECKS: NamedCheck[] = [
   { name: 'payment-hygiene', category: 'pci', run: checkPaymentHygiene, module: 'pci' },
   { name: 'hipaa-hygiene', category: 'hipaa', run: checkHipaaHygiene, module: 'hipaa' },
   { name: 'privacy-a11y', category: 'gdpr', run: checkPrivacyA11y, module: 'gdpr' },
-  // Dormant unless the page is SAPUI5 (or --framework fiori).
-  { name: 'fiori-hygiene', category: 'fiori', run: checkFioriHygiene },
-  // Dormant unless the page is Salesforce Experience Cloud / Lightning (or --framework salesforce).
-  { name: 'salesforce-hygiene', category: 'salesforce', run: checkSalesforceHygiene },
-  // Dormant unless the page talks to an LLM or holds a provider key in storage (or --framework ai).
-  { name: 'ai-hygiene', category: 'ai', run: checkAiHygiene },
+  { name: 'fiori-hygiene', category: 'fiori', run: checkFioriHygiene, framework: 'fiori' },
+  { name: 'salesforce-hygiene', category: 'salesforce', run: checkSalesforceHygiene, framework: 'salesforce' },
+  { name: 'ai-hygiene', category: 'ai', run: checkAiHygiene, framework: 'ai' },
   // axe-core runs on the settled page, before layout scrolls it.
   { name: 'wcag', category: 'a11y', run: checkWcag, module: 'a11y' },
   { name: 'layout', category: 'layout', run: checkLayout },
@@ -123,6 +129,29 @@ function headerMap(arr: { name: string; value: string }[]): { map: Record<string
   return { map, cookies };
 }
 
+/** Frameworks seen on a page that the user did not name. Looking only: none of their checks run. */
+async function unnamedFrameworks(visit: Visit, named: Framework[]): Promise<Framework[]> {
+  const seen: Framework[] = [];
+  const look = async (f: Framework, detected: () => Promise<boolean>) => {
+    if (!named.includes(f) && (await detected().catch(() => false))) seen.push(f);
+  };
+  await look('fiori', async () => (await detectUi5(visit)).signals.length > 0);
+  await look('salesforce', async () => (await detectSalesforce(visit)).size >= 2);
+  await look('ai', async () => (await detectAi(visit)).signals.size > 0);
+  return seen;
+}
+
+const FRAMEWORK_LABEL: Record<Framework, string> = { web: 'Web', salesforce: 'Salesforce', fiori: 'SAP Fiori', ai: 'AI / LLM', hipaa: 'HIPAA', pci: 'PCI-DSS', gdpr: 'GDPR', wcag: 'WCAG' };
+
+/** The named frameworks' waits. One that crashes must not fail the scan; its check then reports on what is there. */
+async function prepareVisit(visit: Visit, named: Framework[], off: Set<string>, stallMs: number | undefined, log: (m: string) => void): Promise<void> {
+  const steps = [['fiori', 'fiori-hygiene', prepareUi5], ['salesforce', 'salesforce-hygiene', prepareSalesforce], ['ai', 'ai-hygiene', prepareAi]] as const;
+  for (const [framework, check, prepare] of steps) {
+    if (!named.includes(framework) || off.has(check)) continue;
+    await prepare(visit, true, stallMs).catch(() => log(`The ${FRAMEWORK_LABEL[framework]} wait could not complete`));
+  }
+}
+
 async function runChecks(checks: NamedCheck[], ctx: ScanContext): Promise<Finding[]> {
   const all: Finding[] = [];
   for (const c of checks) {
@@ -140,130 +169,6 @@ async function runChecks(checks: NamedCheck[], ctx: ScanContext): Promise<Findin
     }
   }
   return all;
-}
-
-/** Differing evidence listed on one grouped finding before the rest are only counted. */
-const MAX_DETAILS = 10;
-const unique = (items: string[]) => [...new Set(items)];
-const pathLabel = (route: string) => { try { const u = new URL(route); return u.pathname + u.search; } catch { return route; } };
-
-/** Layout runs once per viewport. A mobile result that says exactly what the desktop one says is folded into it. */
-function mergeViewports(findings: Finding[]): Finding[] {
-  const same = (a: Finding, b: Finding) => a.severity === b.severity && a.detail === b.detail && [...(a.routes ?? [])].sort().join(' ') === [...(b.routes ?? [])].sort().join(' ');
-  const out = [...findings];
-  for (const mobile of findings) {
-    if (mobile.severity === 'pass' || !/^layout\/.+-mobile$/.test(mobile.id)) continue;
-    const id = mobile.id.replace(/-mobile$/, '-desktop');
-    const at = out.findIndex((f) => f.id === id && same(f, mobile) && mobile.title.replace(/mobile \d+x\d+/, '') === f.title.replace(/desktop \d+x\d+/, ''));
-    if (at < 0) continue;
-    const viewport = /mobile \d+x\d+/.exec(mobile.title)?.[0];
-    if (!viewport) continue;
-    out[at] = { ...out[at], title: `${out[at].title} and ${viewport}`, location: unique([out[at].location, mobile.location].filter((l): l is string => !!l)).join(' ') || undefined };
-    out.splice(out.indexOf(mobile), 1);
-  }
-  return out;
-}
-
-const AXE_DETAIL = /^([^\n]*rule `[^`]+` \([a-z]+\)), \d+ element\(s\)\. Guidance: (\S+)\n(• .*)$/is;
-const FIX = '. Fix: ';
-
-/** Every page is written out, so a reader can match a problem to the page without guessing what "and 2 more" hides. */
-const pagesLine = (routes: string[], pages: number) =>
-  routes.length === pages ? `Found on all ${pages} pages scanned.` : `Found on: ${routes.map(pathLabel).join(', ')}`;
-
-/**
- * Accessibility evidence arranged by fix: each fix is said once, with the problems it solves under it and the pages each
- * problem is on. Problems that need different changes stay apart.
- */
-function axeDetail(group: Finding[], pages: number): string | undefined {
-  const parsed = group.map((f) => ({ match: AXE_DETAIL.exec(f.detail), routes: f.routes ?? [] }));
-  if (!parsed.every((p) => p.match && p.match[1] === parsed[0].match![1])) return undefined;
-  const fixes = new Map<string, Map<string, string[]>>();
-  const more: string[] = [];
-  for (const p of parsed) {
-    for (const line of p.match![3].split('\n')) {
-      const at = line.lastIndexOf(FIX);
-      if (!line.startsWith('• ') || at < 0) { if (line.startsWith('(+')) more.push('(Some pages have further elements that are not listed.)'); continue; }
-      const problem = line.slice(2, at), fix = line.slice(at + FIX.length);
-      const problems = fixes.get(fix) ?? new Map<string, string[]>();
-      problems.set(problem, unique([...(problems.get(problem) ?? []), ...p.routes]));
-      fixes.set(fix, problems);
-    }
-  }
-  const blocks = [...fixes].map(([fix, problems], i) => [
-    `Fix ${i + 1}: ${fix}`,
-    ...[...problems].map(([problem, routes]) => `• ${problem}.${pages > 1 && routes.length ? `\n  ${pagesLine(routes, pages)}` : ''}`),
-  ].join('\n'));
-  return [`${parsed[0].match![1]}. Guidance: ${parsed[0].match![2]}`, ...blocks, ...(more.length ? [unique(more).join('\n')] : [])].join('\n\n');
-}
-
-/**
- * The evidence of one finding with, under each piece of it, the pages it was seen on. Where one fix serves them all it is
- * left to "How to fix"; where pages need different changes, each fix is stated with its own evidence and pages.
- */
-function groupedDetail(group: Finding[], pages: number): { detail: string; severalFixes: boolean } {
-  const fixes = unique(group.map((f) => f.remediation));
-  const block = (members: Finding[], bullet: boolean) => {
-    const details = unique(members.map((f) => f.detail));
-    const lines = details.slice(0, MAX_DETAILS).map((detail) => {
-      const routes = unique(members.filter((f) => f.detail === detail).flatMap((f) => f.routes ?? []));
-      const mark = bullet || details.length > 1 ? '• ' : '';
-      return `${mark}${detail}${pages > 1 && routes.length ? `\n${mark && '  '}${pagesLine(routes, pages)}` : ''}`;
-    });
-    const rest = details.slice(MAX_DETAILS);
-    if (rest.length) {
-      const routes = unique(members.filter((f) => rest.includes(f.detail)).flatMap((f) => f.routes ?? []));
-      lines.push(`(+${rest.length} more${pages > 1 && routes.length ? `, on ${routes.map(pathLabel).join(', ')}` : ''})`);
-    }
-    return lines.join('\n');
-  };
-  if (fixes.length === 1) return { detail: block(group, false), severalFixes: false };
-  return { detail: fixes.map((fix, i) => `Fix ${i + 1}: ${fix}\n${block(group.filter((f) => f.remediation === fix), true)}`).join('\n\n'), severalFixes: true };
-}
-
-/**
- * Some messages quote the address of the page they happened on, or count that page's elements, which would make the same
- * problem read differently on every page of a large site. Both are taken out before findings are compared.
- */
-function withoutOwnAddress(f: Finding): Finding {
-  let detail = f.detail;
-  for (const route of f.routes ?? []) {
-    const exact = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    detail = detail.replace(new RegExp(`${exact}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
-  }
-  if (f.id === 'a11y/wcag-summary') detail = detail.replace(/\d+ (moderate|minor) element\(s\)/g, '$1 elements');
-  return detail === f.detail ? f : { ...f, detail };
-}
-
-/**
- * One finding per problem: the same rule, severity and title on several pages (or endpoints) becomes a single finding that
- * lists every route and, where the evidence differs, the first few pieces of it.
- */
-export function mergeFindings(findings: Finding[], pages = 1): Finding[] {
-  if (pages > 1) findings = findings.map(withoutOwnAddress);
-  const groups = new Map<string, Finding[]>();
-  for (const f of findings) {
-    const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title] : [f.id, f.severity, problemTitle(f.title)]);
-    groups.set(key, [...(groups.get(key) ?? []), f]);
-  }
-  return mergeViewports([...groups.values()].map((group) => {
-    const [first] = group;
-    const merged: Finding = { ...first, routes: unique(group.flatMap((f) => f.routes ?? [])) };
-    if (first.severity === 'pass') return merged;
-    // Pages with different counts share one finding, so its title cannot quote any one of them.
-    if (group.some((f) => f.title !== first.title)) merged.title = problemTitle(first.title);
-    const byElement = axeDetail(group, pages);
-    if (byElement) {
-      merged.detail = byElement;
-    } else {
-      const { detail, severalFixes } = groupedDetail(group, pages);
-      merged.detail = detail;
-      if (severalFixes) merged.remediation = 'These pages need different changes; each is listed under Evidence.';
-    }
-    if (unique(group.map((f) => f.detail)).length === 1) return merged;
-    merged.location = unique(group.flatMap((f) => (f.location ? f.location.split(' ') : []))).join(' ') || undefined;
-    return merged;
-  }));
 }
 
 /** Attributes a site-wide finding to the page(s) that produced the traffic it is about. */
@@ -361,7 +266,8 @@ function collectResources(visits: Visit[]): CapturedResponse[] {
 function scrubFinding(f: Finding, secrets: string[]): Finding {
   const s = (t: string) => scrub(t, secrets);
   // Credentials first, then patient identifiers and card numbers, whichever check produced the text.
-  return maskFinding({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s) });
+  return maskFinding({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s),
+    items: f.items?.map((i) => ({ what: s(i.what), pages: i.pages?.map(s) })) });
 }
 
 export async function runScan(opts: ScanOptions): Promise<ScanResult> {
@@ -383,9 +289,12 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
 async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): Promise<ScanResult> {
   const started = Date.now();
   const log = (msg: string) => opts.log?.(maskSensitive(scrub(msg, secrets)));
-  const selection = opts.compliance ?? { auto: true, modules: COMPLIANCE_MODULES };
-  const framework = opts.framework ?? 'auto';
-  const pageChecks = PAGE_CHECKS.filter((c) => !c.module || selection.modules.includes(c.module));
+  const frameworks = opts.frameworks ?? ['web'];
+  const selection = complianceFor(frameworks);
+  const off = new Set(opts.disabledChecks ?? []);
+  const wanted = (c: NamedCheck) => !off.has(c.name) && (!c.framework || frameworks.includes(c.framework));
+  const pageChecks = PAGE_CHECKS.filter((c) => wanted(c) && (!c.module || selection.modules.includes(c.module)));
+  const unnamed = new Set<Framework>();
   let state: StorageState | undefined = opts.auth?.storageStatePath ? loadStorageState(opts.auth.storageStatePath) : undefined;
   secrets.push(...authSecrets(undefined, [state]));
   const maxPages = opts.maxPages ?? 1;
@@ -414,7 +323,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     openapi,
     authenticated: !!opts.auth,
     compliance: selection,
-    framework,
+    frameworks,
     hasCredentials: hasCredentials && site === origin,
     probe: prober(site),
   });
@@ -478,7 +387,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     // Pages scanned, plus loads wasted on redirects to an already scanned route.
     let used = 0;
 
-    for (let url = frontier.next(); url && used < maxPages; url = frontier.next()) {
+    for (let url: string | undefined; used < maxPages && (url = frontier.next()); ) {
       const isEntry = pages.length === 0;
       const route = redactUrl(url);
       const visits: Visit[] = [];
@@ -523,7 +432,10 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
           desktop.gpcTrackers = await loadWithGpc(url).catch(() => undefined);
         }
         // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
-        for (const v of visits) { await prepareUi5(v, framework, stallMs); await prepareSalesforce(v, framework, stallMs); await prepareAi(v, framework, stallMs); }
+        for (const v of visits) {
+          await prepareVisit(v, frameworks, off, stallMs, log);
+          for (const f of await unnamedFrameworks(v, frameworks)) unnamed.add(f);
+        }
       } catch (e) {
         const reason = (e as Error).message;
         for (const v of visits) await closeVisit(v);
@@ -549,18 +461,37 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       }
       for (const v of visits) await closeVisit(v);
       allVisits.push(...visits);
+      opts.onPage?.({ done: pages.length, max: maxPages, findings: mergeFindings(applyConfig(found, opts.config).kept.map((f) => scrubFinding(f, secrets)), pages.length) });
     }
 
     log('Running origin-wide checks');
-    const site = await runChecks(SITE_CHECKS, makeContext(crawlOrigin, allVisits, opts.targetUrl));
+    const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl));
     found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
+
+    for (const f of unnamed) {
+      found.push({
+        id: 'scan/framework-not-named', category: 'layout', severity: 'warning',
+        title: `${FRAMEWORK_LABEL[f]} was seen but its checks did not run`,
+        detail: `This site shows signs of ${FRAMEWORK_LABEL[f]}, which was not named in the framework setting, so none of the ${FRAMEWORK_LABEL[f]} checks ran.`,
+        remediation: `Scan again with ${f} in the framework setting, for example framework: ${[...frameworks.filter((n) => n !== 'web'), f].join(',')}.`,
+        location: pages[0], routes: [pages[0]],
+      });
+    }
+    if (off.size) {
+      found.push({
+        id: 'scan/checks-off', category: 'layout', severity: 'info', title: 'Some checks were switched off',
+        detail: `Not run for this scan: ${[...off].join(', ')}. A pass says nothing about what they would have found.`,
+        remediation: 'Remove the names from the disable-checks setting to run them again.', location: pages[0], routes: [pages[0]],
+      });
+    }
 
     // Sessions can be refreshed during the scan.
     secrets.push(...(await refreshedSessionSecrets(contexts)));
 
     // Allowlist first, so ignoring one route does not hide the same issue on another.
     const { kept, ignored } = applyConfig(found, opts.config);
-    return { targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))] };
+    return { ...(opts.auth ? { signedIn: true } : {}), targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+      ...(maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
   } finally {
     signal.removeEventListener('abort', stop);
     await withTimeout(browser.close(), 15_000).catch(() => {});

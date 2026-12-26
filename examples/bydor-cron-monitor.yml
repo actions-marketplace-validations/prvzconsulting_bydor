@@ -40,6 +40,7 @@ jobs:
         uses: prvzconsulting/bydor@v1
         with:
           target-url: https://www.example.com # your production URL
+          framework: web # required: web, salesforce, fiori, ai, hipaa, pci, gdpr or wcag (comma list allowed)
           max-pages: '10'
           pdf-report: bydor-certificate.pdf
           auth-state: ${{ steps.auth.outputs.path }}

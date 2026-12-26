@@ -64,7 +64,7 @@ const cell = (s) => inert(s).replace(/\r?\n/g, '<br>').replace(/\|/g, '\\|');
 function routeLabel(url, target) {
     try {
         const u = new URL(url);
-        return u.origin === new URL(target).origin ? u.pathname + u.search : url;
+        return u.origin === new URL(target).origin ? u.pathname + u.search + u.hash : url;
     }
     catch {
         return url;
@@ -77,6 +77,7 @@ function routeList(f, target, max = 3) {
 /** Shown wherever a report has Info items, so a doubt is not read as a verdict. */
 exports.INFO_NOTE = 'Info items are for you to check. Some are only possible problems that Bydor cannot confirm. They never change the result.';
 // GitHub rejects comments over 65536 characters.
+const MAX_CELL = 600;
 const MAX_ROWS_CHARS = 60_000;
 function renderMarkdown(input, failOn) {
     // Whatever a check produced, patient identifiers and card numbers never reach a PR comment or job summary.
@@ -85,7 +86,7 @@ function renderMarkdown(input, failOn) {
     const head = v.failed ? '❌ FAIL' : v.warning > 0 ? '⚠️ PASS (with warnings)' : '✅ PASS';
     const rows = [...result.findings]
         .sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || a.id.localeCompare(b.id))
-        .map((f) => `| ${ICON[f.severity]} | ${types_1.CATEGORIES[f.category].group} · ${types_1.CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail)} | ${cell(f.remediation)} |`);
+        .map((f) => `| ${ICON[f.severity]} | ${types_1.CATEGORIES[f.category].group} · ${types_1.CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
     let size = 0;
     const shown = rows.filter((r) => (size += r.length + 1) <= MAX_ROWS_CHARS);
     if (shown.length < rows.length)
@@ -94,7 +95,7 @@ function renderMarkdown(input, failOn) {
         exports.MARKER,
         `## ${head} — Bydor Release Gate`,
         '',
-        `**Target:** \`${(0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
+        `**Target:** \`${(0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length}${result.signedIn ? ' · **Scanned signed in**' : ''} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
             (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
         '',
         ...(v.info ? [`> 🔵 ${exports.INFO_NOTE}`, ''] : []),
