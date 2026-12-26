@@ -471,6 +471,21 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'folded-content',
+    describe: 'links inside a closed section are not reported as covered; a link that really is covered still is',
+    async run(r) {
+      const doc = (body: string) => ({ '/': ((_q, res) => html(res, `<!doctype html><html lang="en"><head><title>x</title></head><body><main><h1>x</h1>${body}</main></body></html>`)) as Handler });
+      const folded = (await scanRoutes(doc('<details><summary>More</summary><ul><li><a href="/a">First item</a></li><li><a href="/b">Second item</a></li></ul></details><section style="height:600px;background:#eee"><h2>Questions</h2><p style="font-size:40px">Text below the closed section</p></section>'), '/')).result;
+      r.lacks(folded, 'layout/obscured-desktop', 'for links nobody can see');
+      const covered = (await scanRoutes(doc('<a href="/a">Buy now</a><div style="position:fixed;inset:0;background:#fff">Overlay</div>'), '/')).result;
+      r.has(covered, 'layout/obscured-desktop', 'warning');
+      const popup = (await scanRoutes(doc('<a href="/a">Buy now</a><div style="position:fixed;inset:0;background:#0008"><div role="dialog" aria-modal="true" style="position:absolute;inset:20px;background:#fff"><button>Close</button></div></div>'), '/')).result;
+      r.lacks(popup, 'layout/obscured-desktop', 'for the page behind an open pop-up window');
+      const skip = (await scanRoutes(doc('<a href="#c" style="position:absolute;top:0;left:0;clip:rect(1px,1px,1px,1px)">Skip to Main</a><div style="position:absolute;top:0;left:0;width:300px;height:100px;background:#eee">Banner</div>'), '/')).result;
+      r.lacks(skip, 'layout/obscured-desktop', 'for a link hidden until it gets the keyboard');
+    },
+  },
+  {
     name: 'performance',
     describe: 'named alone, performance runs no other check and reports each planted delivery fault; with web, both run',
     async run(r) {

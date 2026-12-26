@@ -37,6 +37,7 @@ exports.checkPageData = exports.checkLibraries = exports.isPlatformScript = expo
 exports.compareVersions = compareVersions;
 exports.detectLibraries = detectLibraries;
 exports.vulnerabilitiesFor = vulnerabilitiesFor;
+exports.isPlatformModule = isPlatformModule;
 exports.embeddedData = embeddedData;
 exports.personalData = personalData;
 /**
@@ -191,6 +192,26 @@ function vulnerabilitiesFor(name, version) {
 /** Files Salesforce or SAP ship with their platform. The site owner cannot upgrade these. Uploaded static resources are not included. */
 const isPlatformScript = (url) => /\/(?:auraFW|jslibrary)\/|\/resources\/sap(?:\/|-ui-)|\/sap\/public\/bc\/ui5_ui5\/|^https:\/\/(?:[^/]+\.)?(?:static\.lightning\.force\.com|ui5\.sap\.com|sapui5\.hana\.ondemand\.com|openui5\.hana\.ondemand\.com)\//i.test(url);
 exports.isPlatformScript = isPlatformScript;
+/** Salesforce's own module namespaces. `c`, and any namespace not listed, may be the site owner's code. */
+const SALESFORCE_MODULES = new Set(['lightning', 'o11y', 'o11y_schema', 'force', 'ui', 'aura', 'siteforce', 'forceCommunity', 'instrumentation']);
+/**
+ * Salesforce also serves its own libraries inside component bundles, next to the owner's components. A copy is
+ * Salesforce's only when every mention of its version sits in one of Salesforce's modules.
+ */
+function isPlatformModule(url, body, version) {
+    if (!/\/sfsites\/(?:l\/|auraCmpDef)/i.test(url))
+        return false;
+    let found = false;
+    for (let i = body.indexOf(version); i >= 0; i = body.indexOf(version, i + 1)) {
+        const module = body.lastIndexOf('markup://', i);
+        if (module < 0 || !SALESFORCE_MODULES.has(/^markup:\/\/(\w+):/.exec(body.slice(module, module + 80))?.[1] ?? ''))
+            return false;
+        found = true;
+    }
+    return found;
+}
+/** Lightning Web Runtime: the framework files, and components from Salesforce's own namespaces. */
+const LWR_PLATFORM = /\/webruntime\/(?:framework\/|component\/(?:[^?#]*\/)?prod\/[\w-]+\/(?:lightning|o11y|o11y_schema|force|community_\w+|siteforce|instrumentation)\/)/i;
 const checkLibraries = async (ctx) => {
     const hits = new Map();
     for (const r of ctx.resources()) {
@@ -200,7 +221,7 @@ const checkLibraries = async (ctx) => {
             const key = `${name}@${version}`;
             const hit = hits.get(key) ?? { name, version, urls: new Set(), platform: true };
             hit.urls.add((0, secrets_1.redactUrl)(r.url));
-            hit.platform &&= (0, exports.isPlatformScript)(r.url);
+            hit.platform &&= (0, exports.isPlatformScript)(r.url) || LWR_PLATFORM.test(r.url) || isPlatformModule(r.url, r.body, version);
             hits.set(key, hit);
         }
     }

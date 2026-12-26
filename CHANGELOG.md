@@ -1,5 +1,11 @@
 # Change log
 
+## 1.3.1 (2026-12-25)
+- Fewer false alarms: links inside closed sections, and the page behind an open pop-up window, are no longer reported as covered.
+- Libraries inside Salesforce's own components are reported as supplied by the platform (information), not as yours to upgrade.
+- "Skip to content" links that show only on keyboard focus are no longer reported as covered.
+- Page data that only names `dangerouslySetInnerHTML` is no longer read as AI output being written as raw HTML.
+
 ## 1.3.0 (2026-12-25)
 - New performance checks, information only: compression, caching, oversized images, heavy scripts, repeated API calls and development builds.
 - `framework: performance` or `perf-<check>` alone runs only performance; with other names it runs both. CLI shortcut: `perf <check|all> <url>`.

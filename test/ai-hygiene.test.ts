@@ -111,6 +111,9 @@ test('model output written as HTML', async () => {
   assert.ok(unsafeRenderSinks('const r = await fetch(u); const data = await r.json(); box.innerHTML = data.choices[0].message.content;') >= 1);
   assert.equal(unsafeRenderSinks('box.innerHTML = DOMPurify.sanitize(data.choices[0].message.content);'), 0);
   assert.equal(unsafeRenderSinks('menu.innerHTML = "<li>Home</li>";'), 0);
+  // Page data serialized by Next.js names the property in quotes; it is data, not code writing model output.
+  assert.equal(unsafeRenderSinks('{\\"Answer\\":1}["$","script",null,{\\"dangerouslySetInnerHTML\\":{\\"__html\\":\\"$9\\"}}] "answer"'), 0);
+  assert.ok(unsafeRenderSinks('jsx("div",{dangerouslySetInnerHTML:{__html:answer}})') >= 1);
   const live = await run([res({ body: chatBody })], { unsafeContainers: 2 });
   assert.ok(ids(live).includes('ai/unsafe-html-render:critical'));
   const code = res({ url: `${ORIGIN}/chat.js`, resourceType: 'script', method: 'GET', body: 'out.innerHTML = completion.choices[0].message.content' });

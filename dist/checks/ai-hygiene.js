@@ -287,7 +287,7 @@ function providerErrorKinds(body) {
     const text = body.slice(0, 20_000);
     return ERROR_MARKERS.filter(([re]) => re.test(text)).map(([, label]) => label);
 }
-const HTML_SINK = /\.innerHTML\s*\+?=|dangerouslySetInnerHTML|insertAdjacentHTML\s*\(|\bv-html\b|\.html\s*\(|document\.write(?:ln)?\s*\(/g;
+const HTML_SINK = /\.innerHTML\s*\+?=|(?<!["'])dangerouslySetInnerHTML|insertAdjacentHTML\s*\(|\bv-html\b|\.html\s*\(|document\.write(?:ln)?\s*\(/g;
 const AI_SOURCE = /choices\b|\.delta\b|completion|assistant|candidates|generateContent|message\.content|\banswer\b|\breply\b|aiResponse|llm/i;
 const SANITIZER = /DOMPurify|sanitize|escapeHtml|escape\(|textContent|createTextNode|xss\(/i;
 /** First-party code that writes model output into the page as HTML with no sanitiser nearby. */

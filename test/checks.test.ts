@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isPlatformModule } from '../src/checks/exposure';
 import { analyzeScripts } from '../src/checks/dom-security';
 import { redactUrl, scanConsoleMessage, sensitiveQueryParams } from '../src/checks/secrets';
 
@@ -55,4 +56,13 @@ test('query-string leaks', () => {
   assert.equal(sensitiveQueryParams('https://x.test/a?access_token=abc123').length, 1);
   assert.equal(sensitiveQueryParams('https://x.test/a?auth=1&tokens=5&q=password').length, 0);
   assert.equal(redactUrl('http://x.test/?pw=hunter2&a=1'), 'http://x.test/?pw=[redacted]&a=1');
+});
+
+test('a library inside a Salesforce module is the platform\'s, one in the owner\'s component is not', () => {
+  const url = 'https://x.my.site.com/s/sfsites/auraCmpDef?_au=1';
+  const own = (ns: string) => `addModule('markup://${ns}:lib', function () { /*! protobuf.js v7.5.6 */ })`;
+  assert.equal(isPlatformModule(url, own('lightning'), '7.5.6'), true);
+  assert.equal(isPlatformModule(url, own('c'), '7.5.6'), false);
+  assert.equal(isPlatformModule(url, own('lightning') + own('c'), '7.5.6'), false);
+  assert.equal(isPlatformModule('https://x.my.site.com/s/resource/lib.js', own('lightning'), '7.5.6'), false);
 });

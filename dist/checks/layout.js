@@ -64,12 +64,22 @@ async function measure(visit) {
         const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link]';
         const obscured = [];
         const els = Array.from(document.querySelectorAll(INTERACTIVE));
+        // An open pop-up window is meant to block the page behind it.
+        const modals = Array.from(document.querySelectorAll('[aria-modal="true"],dialog:modal')).filter((d) => !d.checkVisibility || d.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
         for (const el of els) {
+            if (modals.length && !modals.some((d) => d.contains(el)))
+                continue;
             const h = el;
             const cs = getComputedStyle(h);
             if (h.disabled || h.closest('[aria-hidden="true"],[inert]'))
                 continue;
             if (cs.visibility === 'hidden' || cs.display === 'none' || cs.pointerEvents === 'none' || Number(cs.opacity) === 0)
+                continue;
+            // Inside a folded-up section the element still has a box, but nobody can see it, so nothing "covers" it.
+            if (h.checkVisibility && !h.checkVisibility())
+                continue;
+            // "Skip to content" links are clipped out of sight until they get the keyboard: nothing is covering them.
+            if (/^rect\((?:0|1)px/.test(cs.clip) || /^inset\((?:50|100)%/.test(cs.clipPath))
                 continue;
             let r = h.getBoundingClientRect();
             if (r.width < 4 || r.height < 4)
