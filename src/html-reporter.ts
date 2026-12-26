@@ -1,5 +1,6 @@
 import { CATEGORIES, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 import { redactUrl } from './checks/secrets';
+import { baselineLines, STATE_LABEL, statementOf } from './baseline-text';
 import { maskResult, maskSensitive } from './utils/phi-mask';
 import { chooseIssues, placesOf, type ReportChoice } from './report';
 import { CONTACT_URL, EARLY_ADOPTER_NOTE, evaluate, routeLabel, INFO_NOTE } from './reporter';
@@ -26,12 +27,22 @@ export interface ReportOptions extends ReportChoice {
   certificate?: { sha?: string; branch?: string };
 }
 
+function baselineBlock(result: ScanResult): string {
+  const b = result.baseline;
+  if (!b) return '';
+  const rows = b.entries.map((e) => `<tr><td><code>${esc(e.rule)}</code></td><td>${STATE_LABEL[e.state]}${statementOf(b, e.state) ? `<br><i>${esc(statementOf(b, e.state))}</i>` : ''}</td><td>${e.places}</td><td>${esc(e.pages.join(', '))}</td></tr>`).join('');
+  return `<div class="summary">${baselineLines(result).map(esc).join('<br>')}</div>${rows ? `
+  <table class="short base"><thead><tr><th>Baseline rule</th><th>Now</th><th>Places</th><th>Pages</th></tr></thead><tbody>${rows}</tbody></table>` : ''}`;
+}
+
+const tag = (f: Finding) => (f.baseline ? `<span class="tag ${f.baseline}">${f.baseline === 'new' ? 'New' : 'Known'}</span>` : '');
+
 const FOOTER_LINK = `${EARLY_ADOPTER_NOTE} &middot; <a href="${CONTACT_URL}">support@prvzconsulting.com</a>`;
 
 function certificateBlock(result: ScanResult, target: string, when: string, failOn: FailOn, git: { sha?: string; branch?: string }, omitted: string, summary: boolean): string {
   const v = evaluate(result.findings, failOn);
   // A sign-off never says PASS over critical findings, whatever the CI threshold is.
-  const verdict = v.failed || v.critical > 0 ? 'FAIL' : 'PASS';
+  const verdict = v.failedOnMerits || v.critical > 0 ? 'FAIL' : 'PASS';
   const row = (k: string, value: string) => `<tr><th>${k}</th><td>${value}</td></tr>`;
   return `
 <section class="cert">
@@ -52,6 +63,7 @@ function certificateBlock(result: ScanResult, target: string, when: string, fail
     <tr><td>${v.critical}</td><td>${v.warning}</td><td>${v.info}</td><td>${v.pass}</td></tr>
   </table>
   ${omitted ? `<p class="scope"><b>${esc(omitted)}</b></p>` : ''}
+  ${result.baseline ? `<div class="scope">${baselineBlock(result)}</div>` : ''}
   ${v.info ? `<p class="scope">${esc(INFO_NOTE)}</p>` : ''}
   <div class="sign"><span>Reviewed by</span><span>Signature</span><span>Date</span></div>
   <p class="scope">This certificate records the result of automated, black-box checks of the pages scanned${summary ? '' : ' (listed in this report)'} at the time shown. It is not a penetration test or a guarantee that no defects exist. Git references identify the CI run and are not verified against the deployed build.</p>
@@ -118,7 +130,7 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   // A summary is one row per issue: what it is and how many pages have it.
   const table = (items: Finding[]) => `
     <table class="short"><thead><tr><th>Issue</th><th>Pages</th></tr></thead><tbody>${items.map((f) => `
-      <tr><td>${esc(f.title)} <span class="area">${esc(CATEGORIES[f.category].label)}</span></td><td>${f.routes?.length ? `${f.routes.length} of ${result.pages.length}` : 'Whole site'}</td></tr>`).join('')}
+      <tr><td>${tag(f)}${esc(f.title)} <span class="area">${esc(CATEGORIES[f.category].label)}</span></td><td>${f.routes?.length ? `${f.routes.length} of ${result.pages.length}` : 'Whole site'}</td></tr>`).join('')}
     </tbody></table>`;
 
   const cards = groups.map((g) => `
@@ -128,7 +140,7 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
     ${g.sev === 'pass' ? `<p class="passed">${g.items.map((f) => `${esc(f.title)} <code>${esc(f.id)}</code>`).join(' &middot; ')}</p>` : summary ? table(g.items) : g.items.map((f) => `
     <article class="finding ${f.severity}">
       <div class="top">
-        <span class="badge ${f.severity}">${LABEL[f.severity]}</span>
+        <span class="badge ${f.severity}">${LABEL[f.severity]}</span>${tag(f)}
         <span class="area">${CATEGORIES[f.category].group} &middot; ${esc(CATEGORIES[f.category].label)}</span>
         <code class="rid">${esc(f.id)}</code>
       </div>
@@ -179,12 +191,14 @@ export function generateHtmlReport(input: ScanResult, targetUrl: string, failOn:
   dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
   .pages { font-size:12px; word-break:break-all; columns:2; margin-top:4px; }
   .passed { font-size:12.5px; }
+  .tag { padding:1px 8px; border:1px solid var(--line); border-radius:999px; font-size:11px; font-weight:700; margin-right:6px; }
+  .tag.new { border-color:var(--red); color:var(--red); }
   footer { margin-top:32px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; }
   @media (max-width:700px) { .cards { grid-template-columns:repeat(2,1fr); } header { flex-direction:column; } .actions { text-align:left; } }
   .cert { display:none; }
   @media print {
     .cert { display:block; text-align:center; }
-    .certified header, .certified .cards, .certified .summary { display:none; }
+    .certified header, .certified .cards, .certified > .page > .summary, .certified > .page > .base { display:none; }
     body, dl { font-size:12px; } h3 { font-size:13px; margin:4px 0; } .gh { margin:14px 0 6px; font-size:15px; }
     .finding { padding:6px 10px; margin-bottom:6px; } footer { margin-top:14px; }
     .cert h1 { font-size:18px; margin:4px 0 8px; }
@@ -229,6 +243,7 @@ ${options.certificate ? certificateBlock(result, target, when.toISOString().repl
 </div>
 <p class="summary">${riskSummary(v.critical, v.warning, v.failed, result.performanceOnly)}${result.ignoredCount ? ` <i>(${result.ignoredCount} finding${result.ignoredCount === 1 ? '' : 's'} suppressed by the team allowlist.)</i>` : ''}</p>
 ${omitted ? `<p class="summary"><b>${esc(omitted)}</b></p>` : ''}
+${baselineBlock(result)}
 ${cards}
 ${!summary && (numbered || (options.certificate && result.pages.length > 1)) ? `<section class="group"><h2 class="gh">Pages by number <span>(${labels.length})</span></h2><ol class="pages">${labels.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></section>` : ""}
 <footer>Bydor ran as an outside-in, black-box check against the target URL only. It did not access your source code, repository or infrastructure, and it sends no telemetry or analytics anywhere. This report is a single offline file with no external resources; secrets shown above are redacted.<br>${FOOTER_LINK}</footer>

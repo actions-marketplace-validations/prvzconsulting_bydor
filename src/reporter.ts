@@ -1,6 +1,7 @@
 import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { redactUrl } from './checks/secrets';
+import { baselineLines, STATE_LABEL, statementOf } from './baseline-text';
 import { maskResult, maskSensitive } from './utils/phi-mask';
 import { CATEGORIES, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 
@@ -17,7 +18,10 @@ export interface Verdict {
   warning: number;
   info: number;
   pass: number;
+  /** The gate: with a baseline, only new findings can fail it. */
   failed: boolean;
+  /** This scan by itself, known findings included. A sign-off is judged on this. */
+  failedOnMerits: boolean;
 }
 
 export function evaluate(findings: Finding[], failOn: FailOn): Verdict {
@@ -25,8 +29,8 @@ export function evaluate(findings: Finding[], failOn: FailOn): Verdict {
   const warning = findings.filter((f) => f.severity === 'warning').length;
   const info = findings.filter((f) => f.severity === 'info').length;
   const pass = findings.filter((f) => f.severity === 'pass').length;
-  const failed = failOn === 'none' ? false : failOn === 'warning' ? critical + warning > 0 : critical > 0;
-  return { critical, warning, info, pass, failed };
+  const fails = (list: Finding[]) => failOn !== 'none' && list.some((f) => f.severity === 'critical' || (failOn === 'warning' && f.severity === 'warning'));
+  return { critical, warning, info, pass, failed: fails(findings.filter((f) => f.baseline !== 'known')), failedOnMerits: fails(findings) };
 }
 
 /** Text quoted from a scanned page must not become HTML or notify someone in a GitHub comment. Code spans are left as written. */
@@ -59,10 +63,13 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
   // Whatever a check produced, patient identifiers and card numbers never reach a PR comment or job summary.
   const result = maskResult(input);
   const v = evaluate(result.findings, failOn);
-  const head = v.failed ? '❌ FAIL' : v.warning > 0 ? '⚠️ PASS (with warnings)' : '✅ PASS';
+  const head = v.failed ? '❌ FAIL' : result.baseline && v.failedOnMerits ? '⚠️ PASS (no new problems; known ones remain)' : v.warning > 0 ? '⚠️ PASS (with warnings)' : '✅ PASS';
+  const tag = (f: Finding) => (f.baseline ? `${f.baseline === 'new' ? '**New**' : 'Known'} · ` : '');
+  const fresh = (f: Finding) => (f.baseline === 'known' ? 1 : 0);
   const rows = [...result.findings]
-    .sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || a.id.localeCompare(b.id))
-    .map((f) => `| ${ICON[f.severity]} | ${CATEGORIES[f.category].group} · ${CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
+    // New before known, so a long comment never cuts off what failed the run.
+    .sort((a, b) => fresh(a) - fresh(b) || ORDER[a.severity] - ORDER[b.severity] || a.id.localeCompare(b.id))
+    .map((f) => `| ${tag(f)}${ICON[f.severity]} | ${CATEGORIES[f.category].group} · ${CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
   let size = 0;
   const shown = rows.filter((r) => (size += r.length + 1) <= MAX_ROWS_CHARS);
   if (shown.length < rows.length) shown.push(`| … | | ${rows.length - shown.length} more row(s) omitted; see the HTML report | | |`);
@@ -74,6 +81,13 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
       (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
     ...(result.performanceChecked ? ['', result.performanceChecked] : []),
     '',
+    ...(result.baseline ? [...baselineLines(result).map((l) => `> ${inert(l)}`), ''] : []),
+    ...(result.baseline?.entries.length ? [
+      '<details><summary>Baseline</summary>', '',
+      '| Rule | Now | Places |', '|---|---|---|',
+      ...result.baseline.entries.map((e) => `| \`${e.rule}\` | ${STATE_LABEL[e.state]}${statementOf(result.baseline!, e.state) ? `. ${cell(statementOf(result.baseline!, e.state))}` : ''} | ${e.places} |`),
+      '', '</details>', '',
+    ] : []),
     ...(v.info ? [`> 🔵 ${INFO_NOTE}`, ''] : []),
     '| Status | Area | Check | Finding | Fix |',
     '|---|---|---|---|---|',
@@ -107,6 +121,7 @@ export async function publishToGitHub(result: ScanResult, failOn: FailOn, token:
   core.setOutput('verdict', v.failed ? 'fail' : 'pass');
   core.setOutput('critical-count', String(v.critical));
   core.setOutput('warning-count', String(v.warning));
+  if (result.baseline) core.setOutput('new-count', String(result.baseline.new));
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     await core.summary.addRaw(markdown, true).write().catch((e) => core.warning(`Could not write job summary: ${e}`));
@@ -121,7 +136,7 @@ export async function publishToGitHub(result: ScanResult, failOn: FailOn, token:
     }
   }
   if (v.failed) {
-    core.setFailed(`Bydor gate failed: ${v.critical} critical, ${v.warning} warning finding(s) (fail-on: ${failOn}).`);
+    core.setFailed(`Bydor gate failed: ${v.critical} critical, ${v.warning} warning finding(s)${result.baseline ? `, ${result.baseline.new} new` : ''} (fail-on: ${failOn}).`);
   }
   return v;
 }

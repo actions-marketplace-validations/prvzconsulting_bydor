@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { redactUrl } from './checks/secrets';
+import { baselineLines, STATE_LABEL, statementOf } from './baseline-text';
 import { evaluate, INFO_NOTE, routeLabel } from './reporter';
 import { CATEGORIES, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 import { maskResult, maskSensitive } from './utils/phi-mask';
@@ -65,7 +66,7 @@ export function renderReportMarkdown(input: ScanResult, failOn: FailOn, choice: 
   // Text from a scanned page stays text: no tags, and nothing that starts a heading or a link.
   const text = (s: string) => s.replace(/[\\`*_[\]<>#|]/g, '\\$&').replace(/\r?\n/g, ' ');
   const out = [
-    `# Bydor report: ${v.failed || v.critical ? 'FAIL' : 'PASS'}`,
+    `# Bydor report: ${v.failedOnMerits || v.critical ? 'FAIL' : 'PASS'}`,
     '',
     `${text(target)} · ${result.pages.length} page(s) · ${v.critical} critical, ${v.warning} warning, ${v.info} info, ${v.pass} passed`,
     ...(result.signedIn ? ['', 'Scanned signed in.'] : []),
@@ -73,9 +74,11 @@ export function renderReportMarkdown(input: ScanResult, failOn: FailOn, choice: 
     ...(result.pageSelection ? ['', text(result.pageSelection)] : []),
     ...(omitted ? ['', `**${text(omitted)}**`] : []),
     ...(v.info ? ['', INFO_NOTE] : []),
+    ...baselineLines(result).flatMap((l) => ['', text(l)]),
+    ...(result.baseline?.entries.length ? ['', ...result.baseline.entries.map((e) => `- ${text(e.rule)}: ${STATE_LABEL[e.state]}, ${e.places} place(s). ${text(statementOf(result.baseline!, e.state))}`.trimEnd())] : []),
   ];
   for (const i of chosen.filter((x) => x.severity !== 'pass')) {
-    out.push('', `## ${i.severity.toUpperCase()}: ${text(i.title)}`, `${CATEGORIES[i.category].group} · ${CATEGORIES[i.category].label} · ${text(i.id)}`);
+    out.push('', `## ${i.severity.toUpperCase()}${i.baseline ? ` (${i.baseline})` : ''}: ${text(i.title)}`, `${CATEGORIES[i.category].group} · ${CATEGORIES[i.category].label} · ${text(i.id)}`);
     if (choice.detail === 'summary') { out.push(`${i.routes?.length ?? 0} page(s)`); continue; }
     const { pages, places } = placesOf(i, result.targetUrl);
     if (result.pages.length > 1 && pages.length) out.push('', `Pages: ${text(pages.join(', '))}`);
@@ -92,7 +95,8 @@ export function buildReportJson(input: ScanResult, failOn: FailOn, choice: Repor
   const v = evaluate(result.findings, failOn);
   const { chosen, omitted, total, included } = chooseIssues(result, choice);
   return {
-    targetUrl: maskSensitive(redactUrl(result.targetUrl)), verdict: v.failed || v.critical ? 'FAIL' : 'PASS',
+    targetUrl: maskSensitive(redactUrl(result.targetUrl)), verdict: v.failedOnMerits || v.critical ? 'FAIL' : 'PASS',
+    baseline: result.baseline,
     counts: { critical: v.critical, warning: v.warning, info: v.info, pass: v.pass }, pages: result.pages,
     selection: { included, total, note: omitted },
     pageSelection: result.pageSelection,

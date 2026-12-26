@@ -47,9 +47,9 @@ function summarize(input: ScanResult, failOn: FailOn) {
   const target = maskSensitive(redactUrl(result.targetUrl));
   const issues = result.findings
     .filter((f) => f.severity === 'critical' || f.severity === 'warning')
-    .sort((a, b) => (a.severity === b.severity ? a.id.localeCompare(b.id) : a.severity === 'critical' ? -1 : 1));
+    .sort((a, b) => Number(a.baseline === 'known') - Number(b.baseline === 'known') || (a.severity === b.severity ? a.id.localeCompare(b.id) : a.severity === 'critical' ? -1 : 1));
   const title = `${v.failed ? '❌ FAIL' : '✅ PASS'} — Bydor Release Gate`;
-  const counts = `${v.critical} critical · ${v.warning} warning · ${v.info} info · ${v.pass} passed · ${result.pages.length} page(s) scanned`;
+  const counts = `${v.critical} critical · ${v.warning} warning · ${v.info} info · ${v.pass} passed · ${result.pages.length} page(s) scanned${result.baseline ? ` · ${result.baseline.new} new, ${result.baseline.known} known` : ''}`;
   const where = (f: Finding) => (result.pages.length > 1 && f.routes?.length ? ` (${routeList(f, result.targetUrl)})` : '');
   const top = issues.slice(0, 5).map((f) => ({ icon: f.severity === 'critical' ? '🔴' : '🟡', text: clip(`${f.title}${where(f)}`, 200), id: f.id }));
   return { v, target, title, counts, top, more: issues.length - top.length };
@@ -107,9 +107,10 @@ export function buildJsonPayload(input: ScanResult, failOn: FailOn, run?: string
     verdict: v.failed ? 'fail' : 'pass',
     pagesScanned: result.pages.length,
     counts: { critical: v.critical, warning: v.warning, info: v.info, pass: v.pass },
+    ...(result.baseline ? { baseline: result.baseline } : {}),
     findings: result.findings
       .filter((f) => f.severity !== 'pass')
-      .map(({ id, category, severity, title, detail, remediation, routes }) => ({ id, category, severity, title, detail, remediation, routes: routes ?? [] })),
+      .map(({ id, category, severity, title, detail, remediation, routes, baseline }) => ({ id, category, severity, title, detail, remediation, routes: routes ?? [], ...(baseline ? { baseline } : {}) })),
     runUrl: run ?? null,
   };
 }

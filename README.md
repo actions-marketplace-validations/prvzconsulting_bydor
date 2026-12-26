@@ -10,7 +10,7 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **Headers & exposure:** CSP, HSTS, framing, cookie flags, `/.env`, `/.git`, API docs.
 - **CORS & API data:** permissive CORS and unauthenticated sensitive JSON.
 - **API QA:** OpenAPI endpoints that answer without authentication, sensitive fields in responses, cache/content-type hygiene, GraphQL introspection.
-- **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images, console and 5xx errors.
+- **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images, console and 5xx errors. A control is not called obscured when it is in a closed section, behind an open pop-up window, or a "Skip to content" link waiting for keyboard focus.
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
 - **Salesforce Experience Cloud / LWC:** with `framework: salesforce`, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene)).
 - **AI / LLM integrations:** with `framework: ai`, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene)).
@@ -39,7 +39,7 @@ These report what was seen, and say what Bydor cannot know.
 | Finding | Severity | What it means | What Bydor does not do |
 |---|---|---|---|
 | `headers/exposed-sourcemap` | Warning (Info if only file names) | A script's source map can be downloaded. Known secrets found only in the original source are reported as critical `secrets/*` findings | Know whether publishing it was intended. Maps on another host are not requested |
-| `dom/vulnerable-library` | Warning (Info if every listed issue is low) | A script identifies itself as a version with published vulnerabilities | Test the hole, or see a vendor's patch that kept the version number. Copies shipped by Salesforce or SAP are Info, since only the vendor can update them |
+| `dom/vulnerable-library` | Warning (Info if every listed issue is low) | A script identifies itself as a version with published vulnerabilities | Test the hole, or see a vendor's patch that kept the version number. Copies shipped by Salesforce or SAP, including those inside Salesforce's own component bundles, are Info, since only the vendor can update them |
 | `headers/private-data-in-page` | Info | Next.js, Nuxt-style or JSON data in the page holds several people's email, phone or birth date, or any password hash or social security number. Values are never shown | Know what the page is meant to show (a staff directory holds contacts) |
 | `gdpr/tracker-despite-gpc` | Info | A known ad or analytics tracker still ran when the page was loaded again with Global Privacy Control, the "do not sell or share" signal | Say a law was broken. Only the entry page is checked, and not on signed-in scans |
 
@@ -107,6 +107,37 @@ In the GitHub Action, put the same names in `framework`:
 ```bash
 npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf --open
 ```
+
+## Fail only on new problems (baseline)
+
+A site with old known problems can still use Bydor as a release gate. Save one run as the baseline, commit the file, and later runs fail only on what is not in it.
+
+```bash
+# choose a run: this writes bydor-baseline.json and does not fail
+npm run test:local -- https://preview.example.com --framework web --max-pages 10 --save-baseline
+# later runs: only new problems fail
+npm run test:local -- https://preview.example.com --framework web --max-pages 10 --baseline bydor-baseline.json
+```
+
+```yaml
+- uses: actions/checkout@v4            # for runs that are not pull requests
+- uses: prvzconsulting/bydor@v1
+  with:
+    target-url: https://preview.example.com
+    framework: web
+    baseline: bydor-baseline.json      # pull requests read it from the target branch (needs contents: read)
+    # save-baseline: new-baseline.json # writes this run; upload it with actions/upload-artifact, then commit it
+```
+
+- **The file is yours.** It holds the rule, severity, page path and a short hash for each place, no values, addresses of hosts or page text. Bydor writes it only when asked and never changes or commits it.
+- **What fails** follows `fail-on`, counting only new critical and warning problems. A second problem of the same kind on a page is new, and so is a warning that became critical.
+- **Pull requests** read the file from the target branch, so a pull request cannot add its own problem and pass. Changing the file takes effect once it is merged. This applies to `pull_request` and merge queue events; other events, such as `deployment_status`, read the checked-out file. A pull request can still edit the workflow itself, so protect that with review.
+- **The certificate judges the run on its own.** Known problems that are still there count, so a run can pass the gate while its certificate says FAIL, and it says why.
+- **Reports** mark findings New or Known, and say of each baseline rule whether it is still present, not found in this scan, or not rechecked (page not scanned, check off, or a page that would not load). "Not found" is not proof of a fix.
+- **Confirming fixes.** `--confirm-fixed "Your Name"` (Action input `confirm-fixed`) prints your statement, marked as not verified by Bydor, only against what was not rechecked.
+- **Public repositories:** anyone can read the file, including which pages have which kind of problem, and a hash of predictable text can be guessed. Fix serious problems rather than recording them.
+
+**Limits.** Matching is by rule, page and the text of each place. If a build renames elements or files in a way Bydor does not recognise, an old problem can show as new; save the baseline again. Two identical places, such as two secrets of one kind in one file, count as one. A damaged or missing file is not used: every finding counts. After upgrading Bydor, changed wording can do the same, and the report says when the versions differ.
 
 ## API QA gate
 
@@ -267,7 +298,7 @@ These checks run only with `--framework ai`. Without it, Bydor only notices AI u
 | `ai/open-proxy` | Critical / Info | The site's own AI endpoint answered a request with no credentials and sends `Access-Control-Allow-Origin: *` (Critical: any website can spend your provider credits). Info when it is anonymous and shows no rate-limit header |
 | `ai/prompt-or-tools-exposed` | Critical / Warning | A system prompt, tool or function definitions, retrieved document chunks or vector store IDs are visible in a request the browser builds or in a response to an anonymous visitor. Critical when a response hands over the system prompt. Text is never repeated |
 | `ai/verbose-provider-error` | Warning | A response from the site's own AI endpoint carries raw upstream detail: `insufficient_quota`, `RESOURCE_EXHAUSTED`, model or deployment names, upstream URLs, request IDs or a stack trace |
-| `ai/unsafe-html-render` | Critical / Warning | A chat or response container already holds script, `onerror`/`onload` handlers or `javascript:` links (Critical), or first-party code writes model output with `innerHTML`-style calls with no sanitiser nearby (Warning). `onclick` and `onmouseover` are not counted, because a chat widget's own buttons and menus use them |
+| `ai/unsafe-html-render` | Critical / Warning | A chat or response container already holds script, `onerror`/`onload` handlers or `javascript:` links (Critical), or first-party code writes model output with `innerHTML`-style calls with no sanitiser nearby (Warning). `onclick` and `onmouseover` are not counted, because a chat widget's own buttons and menus use them. Page data that only names `dangerouslySetInnerHTML` is not counted |
 | `ai/not-settled` | Info | An AI request had not answered when Bydor stopped waiting |
 | `ai/ok` | Pass | The AI checks ran and found nothing to fix |
 

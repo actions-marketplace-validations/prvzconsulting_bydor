@@ -155,12 +155,13 @@ async function prepareVisit(visit: Visit, named: Framework[], off: Set<string>, 
   }
 }
 
-async function runChecks(checks: NamedCheck[], ctx: ScanContext): Promise<Finding[]> {
+async function runChecks(checks: NamedCheck[], ctx: ScanContext, failed: Set<string>): Promise<Finding[]> {
   const all: Finding[] = [];
   for (const c of checks) {
     try {
-      all.push(...(await c.run(ctx)));
+      all.push(...(await c.run(ctx)).map((f) => ({ ...f, check: c.name })));
     } catch (e) {
+      failed.add(c.name);
       all.push({
         id: `${c.category}/check-error`,
         category: c.category,
@@ -302,6 +303,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     && (c.name === 'performance' ? perf : !performanceOnly);
   const pageChecks = PAGE_CHECKS.filter((c) => wanted(c) && (!c.module || selection.modules.includes(c.module)));
   const unnamed = new Set<Framework>();
+  const failedChecks = new Set<string>();
   let state: StorageState | undefined = opts.auth?.storageStatePath ? loadStorageState(opts.auth.storageStatePath) : undefined;
   secrets.push(...authSecrets(undefined, [state]));
   const maxPages = opts.maxPages ?? 1;
@@ -464,7 +466,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       used++;
       pages.push(route);
       log(`Checking ${route}`);
-      const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route));
+      const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
       found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
       if (maxPages > 1) {
         for (const v of visits) frontier.add(await extractLinks(v.page).catch(() => []), crawlOrigin);
@@ -475,7 +477,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     }
 
     log('Running origin-wide checks');
-    const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl));
+    const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl), failedChecks);
     found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
 
     for (const f of unnamed) {
@@ -508,7 +510,9 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
 
     // Allowlist first, so ignoring one route does not hide the same issue on another.
     const { kept, ignored } = applyConfig(found, opts.config);
-    return { ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: performanceChecked(frameworks) } : {}), targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+    const suppressed = found.filter((f) => !kept.includes(f)).map((f) => scrubFinding(f, secrets));
+    const checksRun = [...pageChecks, ...SITE_CHECKS.filter(wanted)].map((c) => c.name).filter((n) => !failedChecks.has(n));
+    return { checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: performanceChecked(frameworks) } : {}), targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
       ...(maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
   } finally {
     signal.removeEventListener('abort', stop);

@@ -1,7 +1,10 @@
 import * as core from '@actions/core';
+import * as github from '@actions/github';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { generateHtmlReport } from './html-reporter';
+import { compareWithBaseline, writeBaseline } from './baseline';
+import { actionBaseline } from './baseline-github';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
@@ -36,7 +39,7 @@ async function main(): Promise<void> {
   if (loginPassword) core.setSecret(loginPassword);
 
   const config = loadConfig(core.getInput('config-path') || '.bydor.json');
-  const result = await (async () => {
+  const scanned = await (async () => {
     const auth = resolveAuth({
       authState: core.getInput('auth-state'),
       loginUrl: core.getInput('login-url'),
@@ -53,6 +56,26 @@ async function main(): Promise<void> {
     await notify(scanFailureResult(targetUrl, (e as Error).message));
     throw e;
   });
+  const token = core.getInput('github-token') || process.env.GITHUB_TOKEN || '';
+  const savePath = core.getInput('save-baseline');
+  if (savePath) {
+    const written = writeBaseline(savePath, scanned);
+    core.setOutput('baseline-path', written);
+    core.info(`Baseline written to ${written}. Upload it, then commit it to use it.`);
+  }
+  const baselinePath = core.getInput('baseline');
+  let result = scanned;
+  if (baselinePath) {
+    const loaded = await actionBaseline(baselinePath, github.context, async (repoPath, ref) => {
+      const { data } = await github.getOctokit(token).rest.repos.getContent({ ...github.context.repo, path: repoPath, ref, mediaType: { format: 'raw' } });
+      return String(data);
+    });
+    if (loaded.warning) core.warning(loaded.warning);
+    if (loaded.baseline) {
+      core.info(`Baseline read from ${loaded.from}.`);
+      result = compareWithBaseline(scanned, loaded.baseline, core.getInput('confirm-fixed'));
+    }
+  }
   const htmlPath = path.resolve(core.getInput('html-report-path') || 'bydor-report.html');
   try {
     fs.mkdirSync(path.dirname(htmlPath), { recursive: true });
@@ -73,7 +96,7 @@ async function main(): Promise<void> {
     }
   }
   await notify(result);
-  await publishToGitHub(result, failOn, core.getInput('github-token') || process.env.GITHUB_TOKEN || '');
+  await publishToGitHub(result, failOn, token);
 }
 
 main().catch((e) => core.setFailed(`Bydor error: ${(e as Error).message}`));

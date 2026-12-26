@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.guidanceFor = exports.SCAN_REPORT_VERSION = void 0;
+exports.toBaseline = exports.parseBaseline = exports.guidanceFor = exports.SCAN_REPORT_VERSION = void 0;
 exports.buildReport = buildReport;
 exports.scanFailureReport = scanFailureReport;
 exports.runScan = runScan;
@@ -14,6 +14,9 @@ exports.runScan = runScan;
  * Read-only, like the CLI. Throws (with credentials scrubbed) if the target cannot be scanned; use `scanFailureReport`
  * to turn that into a report-shaped answer.
  */
+const baseline_1 = require("./baseline");
+Object.defineProperty(exports, "parseBaseline", { enumerable: true, get: function () { return baseline_1.parseBaseline; } });
+Object.defineProperty(exports, "toBaseline", { enumerable: true, get: function () { return baseline_1.toBaseline; } });
 const guidance_1 = require("./guidance");
 Object.defineProperty(exports, "guidanceFor", { enumerable: true, get: function () { return guidance_1.guidanceFor; } });
 const options_1 = require("./options");
@@ -48,6 +51,7 @@ function buildReport(result, scannedAt = new Date()) {
     return {
         schemaVersion: exports.SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
         pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
+        ...(result.baseline ? { baseline: result.baseline } : {}),
     };
 }
 /** The report to show when a scan could not run at all. */
@@ -60,6 +64,8 @@ function scanFailureReport(targetUrl, message) {
 }
 async function runScan(config) {
     const bydor = { ignoreRules: config.ignoreRules ?? [], ignorePatterns: config.ignorePatterns ?? [] };
+    // Read before the scan, so a damaged baseline is refused at once.
+    const baseline = typeof config.baseline === 'string' ? (0, baseline_1.parseBaseline)(config.baseline) : config.baseline;
     const result = await (0, scanner_1.runScan)({
         targetUrl: (0, options_1.parseTargetUrl)(config.targetUrl),
         extraHeaders: config.headers ?? {},
@@ -76,5 +82,6 @@ async function runScan(config) {
         log: config.log,
         onPage: config.onPage,
     });
-    return buildReport(result);
+    const compared = baseline ? (0, baseline_1.compareWithBaseline)(result, baseline, config.confirmFixedBy) : result;
+    return { ...buildReport(compared), baselineFile: (0, baseline_1.toBaseline)(result) };
 }

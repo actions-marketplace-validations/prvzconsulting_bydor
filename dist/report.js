@@ -11,6 +11,7 @@ exports.buildReportJson = buildReportJson;
  */
 const node_crypto_1 = require("node:crypto");
 const secrets_1 = require("./checks/secrets");
+const baseline_text_1 = require("./baseline-text");
 const reporter_1 = require("./reporter");
 const types_1 = require("./types");
 const phi_mask_1 = require("./utils/phi-mask");
@@ -56,7 +57,7 @@ function renderReportMarkdown(input, failOn, choice = {}) {
     // Text from a scanned page stays text: no tags, and nothing that starts a heading or a link.
     const text = (s) => s.replace(/[\\`*_[\]<>#|]/g, '\\$&').replace(/\r?\n/g, ' ');
     const out = [
-        `# Bydor report: ${v.failed || v.critical ? 'FAIL' : 'PASS'}`,
+        `# Bydor report: ${v.failedOnMerits || v.critical ? 'FAIL' : 'PASS'}`,
         '',
         `${text(target)} · ${result.pages.length} page(s) · ${v.critical} critical, ${v.warning} warning, ${v.info} info, ${v.pass} passed`,
         ...(result.signedIn ? ['', 'Scanned signed in.'] : []),
@@ -64,9 +65,11 @@ function renderReportMarkdown(input, failOn, choice = {}) {
         ...(result.pageSelection ? ['', text(result.pageSelection)] : []),
         ...(omitted ? ['', `**${text(omitted)}**`] : []),
         ...(v.info ? ['', reporter_1.INFO_NOTE] : []),
+        ...(0, baseline_text_1.baselineLines)(result).flatMap((l) => ['', text(l)]),
+        ...(result.baseline?.entries.length ? ['', ...result.baseline.entries.map((e) => `- ${text(e.rule)}: ${baseline_text_1.STATE_LABEL[e.state]}, ${e.places} place(s). ${text((0, baseline_text_1.statementOf)(result.baseline, e.state))}`.trimEnd())] : []),
     ];
     for (const i of chosen.filter((x) => x.severity !== 'pass')) {
-        out.push('', `## ${i.severity.toUpperCase()}: ${text(i.title)}`, `${types_1.CATEGORIES[i.category].group} · ${types_1.CATEGORIES[i.category].label} · ${text(i.id)}`);
+        out.push('', `## ${i.severity.toUpperCase()}${i.baseline ? ` (${i.baseline})` : ''}: ${text(i.title)}`, `${types_1.CATEGORIES[i.category].group} · ${types_1.CATEGORIES[i.category].label} · ${text(i.id)}`);
         if (choice.detail === 'summary') {
             out.push(`${i.routes?.length ?? 0} page(s)`);
             continue;
@@ -88,7 +91,8 @@ function buildReportJson(input, failOn, choice = {}) {
     const v = (0, reporter_1.evaluate)(result.findings, failOn);
     const { chosen, omitted, total, included } = chooseIssues(result, choice);
     return {
-        targetUrl: (0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl)), verdict: v.failed || v.critical ? 'FAIL' : 'PASS',
+        targetUrl: (0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl)), verdict: v.failedOnMerits || v.critical ? 'FAIL' : 'PASS',
+        baseline: result.baseline,
         counts: { critical: v.critical, warning: v.warning, info: v.info, pass: v.pass }, pages: result.pages,
         selection: { included, total, note: omitted },
         pageSelection: result.pageSelection,

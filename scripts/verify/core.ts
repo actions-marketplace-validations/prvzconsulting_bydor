@@ -471,6 +471,55 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'baseline',
+    describe: 'an old problem survives a rebuild on a new host and passes; a new or swapped one fails; a bad file gates normally',
+    async run(r) {
+      const key = PLANTED['secrets/stripe-secret-key'];
+      const other = PLANTED['secrets/github-token'];
+      /** One preview deployment: its own port, and file and class names that carry the build's hash. */
+      const build = (hash: string, script: string, extra = '') => serveRoutes({
+        '/': (_q, res) => html(res, `<!doctype html><html lang="en"><head><title>Shop</title></head><body><main><h1>Shop</h1><img class="css-${hash.toLowerCase().slice(0, 6)}" src="/logo-${hash}.png"><a href="/about">About</a>${extra}</main><script src="/assets/index-${hash}.js"></script></body></html>`),
+        '/about': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>About</title></head><body><main><h1>About</h1></main></body></html>'),
+        [`/assets/index-${hash}.js`]: (_q, res) => { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(script); },
+      });
+      const dir = tempDir('baseline');
+      const file = path.join(dir, 'bydor-baseline.json');
+      const first = await build('DiwrgTda', `window.k="${key}";`);
+      try {
+        const saved = await runCli([`${first.origin}/`, '--framework', 'web,wcag', '--max-pages', '2', '--save-baseline', file]);
+        const text = fs.readFileSync(file, 'utf8');
+        r.check('saving a baseline does not fail the run, though the site has a critical problem', saved.code === 0 && /secrets\/stripe-secret-key/.test(text), `exit ${saved.code}: ${saved.stderr.slice(-200)}`, ['feature:baseline']);
+        r.check('the file holds no secret, host or file name', !text.includes(key.slice(12, 34)) && !text.includes('127.0.0.1') && !text.includes('index-'), text.slice(0, 200), ['feature:redaction']);
+      } finally { await first.close(); }
+      const args = (origin: string) => [`${origin}/`, '--framework', 'web,wcag', '--max-pages', '2', '--fail-on', 'warning', '--baseline', file];
+
+      const rebuilt = await build('Qm3xYz9a', `window.k="${key}";`);
+      try {
+        const json = path.join(dir, 'report.json');
+        const same = await runCli([...args(rebuilt.origin), '--report-json', json]);
+        const report = JSON.parse(fs.readFileSync(json, 'utf8'));
+        const fresh = report.findings.filter((f: { baseline?: string }) => f.baseline === 'new').map((f: { id: string; newPlaces?: string[] }) => `${f.id}: ${f.newPlaces}`);
+        r.check('the same site rebuilt on another host has nothing new, even at fail-on warning', same.code === 0 && fresh.length === 0, `exit ${same.code}; new: ${fresh.join(' | ')}`, ['feature:baseline']);
+        r.check('and the known problems are still listed, with the site judged on its own', report.verdict === 'fail' && report.baseline.known > 1, `${report.verdict} ${JSON.stringify(report.baseline)}`);
+      } finally { await rebuilt.close(); }
+
+      const added = await build('Zx81PoLq', `window.k="${key}";window.g="${other}";`);
+      try {
+        const run = await runCli(args(added.origin));
+        r.check('a second secret fails the run', run.code === 1 && /1 new problem/.test(run.stderr), `exit ${run.code}: ${run.stderr.slice(-300)}`, ['feature:baseline']);
+      } finally { await added.close(); }
+
+      const covered = await build('Ht5RwqNm', `window.k="${key}";`, '<div style="position:fixed;inset:0;background:#fff">Overlay</div>');
+      try {
+        const run = await runCli(args(covered.origin));
+        r.check('a newly covered link fails at fail-on warning', run.code === 1, `exit ${run.code}: ${run.stderr.slice(-300)}`);
+        fs.writeFileSync(file, '{ broken');
+        const bad = await runCli([...args(covered.origin), '--fail-on', 'critical']);
+        r.check('a damaged baseline is refused and every finding counts', bad.code === 1 && /was not used/.test(bad.stderr), `exit ${bad.code}: ${bad.stderr.slice(-300)}`, ['feature:baseline']);
+      } finally { await covered.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'folded-content',
     describe: 'links inside a closed section are not reported as covered; a link that really is covered still is',
     async run(r) {

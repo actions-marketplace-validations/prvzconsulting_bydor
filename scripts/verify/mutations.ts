@@ -122,6 +122,10 @@ export const MUTANTS: Mutant[] = [
   M('core', 'gpc-load-not-proxied', 'src/scanner.ts', "extraHTTPHeaders: { 'sec-gpc': '1' },\n        proxy: guard && { server: guard.server },", "extraHTTPHeaders: { 'sec-gpc': '1' },", ['exposure'], 'the opt-out load bypasses the private-network guard'),
   M('core', 'fast-mode-scans-mobile', 'src/scanner.ts', 'opts.fast ? VIEWPORTS.slice(0, 1) : VIEWPORTS', 'VIEWPORTS', ['web-ui-contract'], 'fast mode still scans the mobile viewport'),
   M('core', 'guidance-lost', 'src/guidance.ts', '[/^headers\\/csp-missing$/,', '[/^headers\\/csp-missingX$/,', ['web-ui-contract'], 'a finding has no specific guidance'),
+  M('core', 'baseline-everything-known', 'src/baseline.ts', 'return (seen ?? 0) < rank(f.severity);', 'return false;', ['baseline'], 'with a baseline, new problems pass'),
+  M('core', 'baseline-keeps-host', 'src/baseline.ts', "text = text.replaceAll(origin, '').replaceAll(origin.replace(/^https?:\\/\\//, ''), '');", 'text = text;', ['baseline'], 'every problem is new on the next preview host'),
+  M('core', 'baseline-keeps-build-hash', 'src/baseline.ts', "'$1…')\n    // Generated class names.", "'$&')\n    // Generated class names.", ['baseline'], 'every problem is new after a rebuild'),
+  M('core', 'baseline-gate-ignored', 'src/reporter.ts', "findings.filter((f) => f.baseline !== 'known')", 'findings', ['baseline'], 'known problems still fail the run'),
   M('core', 'verdict-always-pass', 'src/api.ts', "const verdict = counts.critical ? 'fail' : counts.warning ? 'attention' : 'pass';", "const verdict = 'pass';", ['web-ui-contract'], 'a site with critical findings gets the verdict pass'),
 ];
 
