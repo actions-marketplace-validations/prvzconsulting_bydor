@@ -121,13 +121,14 @@ async function prepareVisit(visit, named, off, stallMs, log) {
         await prepare(visit, true, stallMs).catch(() => log(`The ${FRAMEWORK_LABEL[framework]} wait could not complete`));
     }
 }
-async function runChecks(checks, ctx) {
+async function runChecks(checks, ctx, failed) {
     const all = [];
     for (const c of checks) {
         try {
-            all.push(...(await c.run(ctx)));
+            all.push(...(await c.run(ctx)).map((f) => ({ ...f, check: c.name })));
         }
         catch (e) {
+            failed.add(c.name);
             all.push({
                 id: `${c.category}/check-error`,
                 category: c.category,
@@ -269,6 +270,7 @@ async function scan(opts, secrets, signal) {
         && (c.name === 'performance' ? perf : !performanceOnly);
     const pageChecks = PAGE_CHECKS.filter((c) => wanted(c) && (!c.module || selection.modules.includes(c.module)));
     const unnamed = new Set();
+    const failedChecks = new Set();
     let state = opts.auth?.storageStatePath ? (0, auth_1.loadStorageState)(opts.auth.storageStatePath) : undefined;
     secrets.push(...(0, auth_1.authSecrets)(undefined, [state]));
     const maxPages = opts.maxPages ?? 1;
@@ -440,7 +442,7 @@ async function scan(opts, secrets, signal) {
             used++;
             pages.push(route);
             log(`Checking ${route}`);
-            const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route));
+            const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
             found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
             if (maxPages > 1) {
                 for (const v of visits)
@@ -452,7 +454,7 @@ async function scan(opts, secrets, signal) {
             opts.onPage?.({ done: pages.length, max: maxPages, findings: (0, merge_1.mergeFindings)((0, config_1.applyConfig)(found, opts.config).kept.map((f) => scrubFinding(f, secrets)), pages.length) });
         }
         log('Running origin-wide checks');
-        const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl));
+        const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl), failedChecks);
         found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
         for (const f of unnamed) {
             found.push({
@@ -481,7 +483,9 @@ async function scan(opts, secrets, signal) {
         secrets.push(...(await refreshedSessionSecrets(contexts)));
         // Allowlist first, so ignoring one route does not hide the same issue on another.
         const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
-        return { ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: (0, performance_1.performanceChecked)(frameworks) } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+        const suppressed = found.filter((f) => !kept.includes(f)).map((f) => scrubFinding(f, secrets));
+        const checksRun = [...pageChecks, ...SITE_CHECKS.filter(wanted)].map((c) => c.name).filter((n) => !failedChecks.has(n));
+        return { checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: (0, performance_1.performanceChecked)(frameworks) } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
             ...(maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
     }
     finally {

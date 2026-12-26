@@ -42,6 +42,7 @@ exports.publishToGitHub = publishToGitHub;
 const core = __importStar(require("@actions/core"));
 const github = __importStar(require("@actions/github"));
 const secrets_1 = require("./checks/secrets");
+const baseline_text_1 = require("./baseline-text");
 const phi_mask_1 = require("./utils/phi-mask");
 const types_1 = require("./types");
 exports.MARKER = '<!-- bydor-report -->';
@@ -54,8 +55,8 @@ function evaluate(findings, failOn) {
     const warning = findings.filter((f) => f.severity === 'warning').length;
     const info = findings.filter((f) => f.severity === 'info').length;
     const pass = findings.filter((f) => f.severity === 'pass').length;
-    const failed = failOn === 'none' ? false : failOn === 'warning' ? critical + warning > 0 : critical > 0;
-    return { critical, warning, info, pass, failed };
+    const fails = (list) => failOn !== 'none' && list.some((f) => f.severity === 'critical' || (failOn === 'warning' && f.severity === 'warning'));
+    return { critical, warning, info, pass, failed: fails(findings.filter((f) => f.baseline !== 'known')), failedOnMerits: fails(findings) };
 }
 /** Text quoted from a scanned page must not become HTML or notify someone in a GitHub comment. Code spans are left as written. */
 const inert = (s) => s.split(/(`[^`\n]*`)/).map((part, i) => (i % 2 ? part : part.replace(/</g, '&lt;').replace(/@(?=\w)/g, '@\u200b'))).join('');
@@ -83,10 +84,13 @@ function renderMarkdown(input, failOn) {
     // Whatever a check produced, patient identifiers and card numbers never reach a PR comment or job summary.
     const result = (0, phi_mask_1.maskResult)(input);
     const v = evaluate(result.findings, failOn);
-    const head = v.failed ? '❌ FAIL' : v.warning > 0 ? '⚠️ PASS (with warnings)' : '✅ PASS';
+    const head = v.failed ? '❌ FAIL' : result.baseline && v.failedOnMerits ? '⚠️ PASS (no new problems; known ones remain)' : v.warning > 0 ? '⚠️ PASS (with warnings)' : '✅ PASS';
+    const tag = (f) => (f.baseline ? `${f.baseline === 'new' ? '**New**' : 'Known'} · ` : '');
+    const fresh = (f) => (f.baseline === 'known' ? 1 : 0);
     const rows = [...result.findings]
-        .sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || a.id.localeCompare(b.id))
-        .map((f) => `| ${ICON[f.severity]} | ${types_1.CATEGORIES[f.category].group} · ${types_1.CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
+        // New before known, so a long comment never cuts off what failed the run.
+        .sort((a, b) => fresh(a) - fresh(b) || ORDER[a.severity] - ORDER[b.severity] || a.id.localeCompare(b.id))
+        .map((f) => `| ${tag(f)}${ICON[f.severity]} | ${types_1.CATEGORIES[f.category].group} · ${types_1.CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
     let size = 0;
     const shown = rows.filter((r) => (size += r.length + 1) <= MAX_ROWS_CHARS);
     if (shown.length < rows.length)
@@ -99,6 +103,13 @@ function renderMarkdown(input, failOn) {
             (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
         ...(result.performanceChecked ? ['', result.performanceChecked] : []),
         '',
+        ...(result.baseline ? [...(0, baseline_text_1.baselineLines)(result).map((l) => `> ${inert(l)}`), ''] : []),
+        ...(result.baseline?.entries.length ? [
+            '<details><summary>Baseline</summary>', '',
+            '| Rule | Now | Places |', '|---|---|---|',
+            ...result.baseline.entries.map((e) => `| \`${e.rule}\` | ${baseline_text_1.STATE_LABEL[e.state]}${(0, baseline_text_1.statementOf)(result.baseline, e.state) ? `. ${cell((0, baseline_text_1.statementOf)(result.baseline, e.state))}` : ''} | ${e.places} |`),
+            '', '</details>', '',
+        ] : []),
         ...(v.info ? [`> 🔵 ${exports.INFO_NOTE}`, ''] : []),
         '| Status | Area | Check | Finding | Fix |',
         '|---|---|---|---|---|',
@@ -132,6 +143,8 @@ async function publishToGitHub(result, failOn, token) {
     core.setOutput('verdict', v.failed ? 'fail' : 'pass');
     core.setOutput('critical-count', String(v.critical));
     core.setOutput('warning-count', String(v.warning));
+    if (result.baseline)
+        core.setOutput('new-count', String(result.baseline.new));
     if (process.env.GITHUB_STEP_SUMMARY) {
         await core.summary.addRaw(markdown, true).write().catch((e) => core.warning(`Could not write job summary: ${e}`));
     }
@@ -145,7 +158,7 @@ async function publishToGitHub(result, failOn, token) {
         }
     }
     if (v.failed) {
-        core.setFailed(`Bydor gate failed: ${v.critical} critical, ${v.warning} warning finding(s) (fail-on: ${failOn}).`);
+        core.setFailed(`Bydor gate failed: ${v.critical} critical, ${v.warning} warning finding(s)${result.baseline ? `, ${result.baseline.new} new` : ''} (fail-on: ${failOn}).`);
     }
     return v;
 }

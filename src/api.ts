@@ -8,6 +8,7 @@
  * Read-only, like the CLI. Throws (with credentials scrubbed) if the target cannot be scanned; use `scanFailureReport`
  * to turn that into a report-shaped answer.
  */
+import { compareWithBaseline, parseBaseline, toBaseline, type Baseline } from './baseline';
 import { guidanceFor, type Guidance } from './guidance';
 import { parseBasicAuth, parseDisabledChecks, parseFramework, parseMaxPages, parseTargetUrl } from './options';
 import { runScan as scanSite } from './scanner';
@@ -38,6 +39,10 @@ export interface ScanConfig {
   /** Desktop only, with a 5 second ceiling on stalled waits. For quick checks. */
   fast?: boolean;
   deadlineMs?: number;
+  /** A baseline saved from an earlier report's run, as the file's text or parsed. Findings are then marked new or known. */
+  baseline?: string | Baseline;
+  /** Name of a person who states the fixes are done. Shown only against places this scan did not recheck. */
+  confirmFixedBy?: string;
   log?: (message: string) => void;
   onPage?: (progress: ScanProgress) => void;
 }
@@ -69,6 +74,9 @@ export interface ScanReport {
   plainSummary: string;
   ignoredCount: number;
   findings: ReportFinding[];
+  baseline?: ScanResult['baseline'];
+  /** What to save if this run is chosen as the baseline. */
+  baselineFile?: Baseline;
   pageSelection?: string;
   performanceChecked?: string;
   performanceOnly?: boolean;
@@ -102,6 +110,7 @@ export function buildReport(result: ScanResult, scannedAt = new Date()): ScanRep
   return {
     schemaVersion: SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
     pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
+    ...(result.baseline ? { baseline: result.baseline } : {}),
   };
 }
 
@@ -116,6 +125,8 @@ export function scanFailureReport(targetUrl: string, message: string): ScanRepor
 
 export async function runScan(config: ScanConfig): Promise<ScanReport> {
   const bydor: BydorConfig = { ignoreRules: config.ignoreRules ?? [], ignorePatterns: config.ignorePatterns ?? [] };
+  // Read before the scan, so a damaged baseline is refused at once.
+  const baseline = typeof config.baseline === 'string' ? parseBaseline(config.baseline) : config.baseline;
   const result = await scanSite({
     targetUrl: parseTargetUrl(config.targetUrl),
     extraHeaders: config.headers ?? {},
@@ -132,8 +143,9 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     log: config.log,
     onPage: config.onPage,
   });
-  return buildReport(result);
+  const compared = baseline ? compareWithBaseline(result, baseline, config.confirmFixedBy) : result;
+  return { ...buildReport(compared), baselineFile: toBaseline(result) };
 }
 
-export type { Guidance };
-export { guidanceFor };
+export type { Baseline, Guidance };
+export { guidanceFor, parseBaseline, toBaseline };

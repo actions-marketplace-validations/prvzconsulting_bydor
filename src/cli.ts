@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
 import * as path from 'node:path';
 import { generateHtmlReport } from './html-reporter';
+import { compareWithBaseline, DEFAULT_BASELINE, loadBaseline, writeBaseline } from './baseline';
+import { baselineLines } from './baseline-text';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
@@ -38,6 +40,9 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
                          fiori is SAP Fiori / SAPUI5; salesforce is Experience Cloud / LWC.
   --disable-checks <a,b> Switch single checks off for this scan. The report lists them.
   --openapi <path|url>   OpenAPI 3 / Swagger 2 JSON: run read-only API QA checks on its GET operations
+  --baseline <file>      Fail only on findings that are not in this baseline
+  --save-baseline [path] Save this run as the baseline (default bydor-baseline.json). The run itself does not fail
+  --confirm-fixed <name> With --baseline: your statement that fixes are done, shown only for what was not rechecked
   --config <path>        Allowlist file (default .bydor.json)
   --output <file>        Also write the Markdown report to this file
   --html [path]          Write a self-contained HTML report (default bydor-report.html)
@@ -56,9 +61,9 @@ function perfCommand(argv: string[]): string[] {
 }
 
 const DEFAULT_HTML = 'bydor-report.html';
-const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf' };
+const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf', '--save-baseline': DEFAULT_BASELINE };
 
-/** Lets `--html` and `--pdf` be used without a value: insert the default path if the next token is absent, a flag, or the URL. */
+/** Lets `--html`, `--pdf` and `--save-baseline` be used without a value: insert the default path if the next token is absent, a flag, or the URL. */
 function normalizeArgv(argv: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -97,6 +102,9 @@ async function main(): Promise<number> {
       fast: { type: 'boolean' },
       'block-private-networks': { type: 'boolean' },
       'report-json': { type: 'string' },
+      baseline: { type: 'string' },
+      'save-baseline': { type: 'string' },
+      'confirm-fixed': { type: 'string' },
       'login-url': { type: 'string' },
       username: { type: 'string' },
       password: { type: 'string' },
@@ -122,7 +130,7 @@ async function main(): Promise<number> {
     errors.forEach((e) => console.error(`[bydor] ${e}`));
   };
   const targetUrl = parseTargetUrl(positionals[0]);
-  const result = await runScan({
+  const scanned = await runScan({
     targetUrl,
     openapi: values.openapi,
     extraHeaders: parseHeaders(values.headers),
@@ -139,6 +147,13 @@ async function main(): Promise<number> {
     await notify(scanFailureResult(targetUrl, (e as Error).message));
     throw e;
   });
+  // Saved from the scan itself, so what is already known never drops out of a refreshed file.
+  if (values['save-baseline']) console.error(`[bydor] baseline saved: ${writeBaseline(values['save-baseline'], scanned)}`);
+  const loaded = values.baseline ? loadBaseline(values.baseline) : {};
+  if (loaded.warning) console.error(`[bydor] warning: ${loaded.warning}`);
+  if (values['confirm-fixed'] && !loaded.baseline) console.error('[bydor] warning: --confirm-fixed is only used with a baseline.');
+  const result = loaded.baseline ? compareWithBaseline(scanned, loaded.baseline, values['confirm-fixed']) : scanned;
+  baselineLines(result).forEach((l) => console.error(`[bydor] ${l}`));
   if (values['report-json']) {
     fs.writeFileSync(values['report-json'], JSON.stringify(buildReport(result), null, 2));
     console.error(`[bydor] JSON report: ${path.resolve(values['report-json'])}`);
@@ -154,6 +169,8 @@ async function main(): Promise<number> {
   }
   if (values.pdf) console.error(`[bydor] PDF certificate: ${await writePdfCertificate(result, failOn, values.pdf)}`);
   await notify(result);
+  // Choosing a baseline accepts what this run found.
+  if (values['save-baseline']) return 0;
   return evaluate(result.findings, failOn).failed ? 1 : 0;
 }
 

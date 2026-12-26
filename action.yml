@@ -28,6 +28,18 @@ inputs:
     description: 'Where to write the self-contained HTML report (relative to the workspace). Upload it with actions/upload-artifact if desired.'
     required: false
     default: 'bydor-report.html'
+  baseline:
+    description: 'Path to a baseline file in your repository: only findings not in it can fail the job. On a pull request it is read from the target branch (needs contents: read).'
+    required: false
+    default: ''
+  save-baseline:
+    description: 'Path to write this run as a baseline. Upload it with actions/upload-artifact, then commit it.'
+    required: false
+    default: ''
+  confirm-fixed:
+    description: 'Name of a person who states the baseline fixes are done. Printed only against what this run did not recheck.'
+    required: false
+    default: ''
   max-pages:
     description: 'Pages to scan by following same-origin links from target-url (1-200).'
     required: false
@@ -97,6 +109,12 @@ outputs:
   warning-count:
     description: 'Number of warning findings (after allowlist).'
     value: ${{ steps.scan.outputs.warning-count }}
+  new-count:
+    description: 'With a baseline: number of new critical and warning findings.'
+    value: ${{ steps.scan.outputs.new-count }}
+  baseline-path:
+    description: 'Absolute path of the baseline written by save-baseline.'
+    value: ${{ steps.scan.outputs.baseline-path }}
   html-report-path:
     description: 'Absolute path of the generated HTML report.'
     value: ${{ steps.scan.outputs.html-report-path }}
@@ -140,6 +158,9 @@ runs:
         INPUT_CONFIG-PATH: ${{ inputs.config-path }}
         INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
         INPUT_MAX-PAGES: ${{ inputs.max-pages }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_SAVE-BASELINE: ${{ inputs.save-baseline }}
+        INPUT_CONFIRM-FIXED: ${{ inputs.confirm-fixed }}
         INPUT_PDF-REPORT: ${{ inputs.pdf-report }}
         INPUT_OPENAPI: ${{ inputs.openapi }}
         INPUT_FRAMEWORK: ${{ inputs.framework }}

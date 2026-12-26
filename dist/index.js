@@ -34,9 +34,12 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 const core = __importStar(require("@actions/core"));
+const github = __importStar(require("@actions/github"));
 const fs = __importStar(require("node:fs"));
 const path = __importStar(require("node:path"));
 const html_reporter_1 = require("./html-reporter");
+const baseline_1 = require("./baseline");
+const baseline_github_1 = require("./baseline-github");
 const config_1 = require("./config");
 const auth_1 = require("./auth");
 const webhook_reporter_1 = require("./webhook-reporter");
@@ -71,7 +74,7 @@ async function main() {
     if (loginPassword)
         core.setSecret(loginPassword);
     const config = (0, config_1.loadConfig)(core.getInput('config-path') || '.bydor.json');
-    const result = await (async () => {
+    const scanned = await (async () => {
         const auth = (0, auth_1.resolveAuth)({
             authState: core.getInput('auth-state'),
             loginUrl: core.getInput('login-url'),
@@ -88,6 +91,27 @@ async function main() {
         await notify((0, webhook_reporter_1.scanFailureResult)(targetUrl, e.message));
         throw e;
     });
+    const token = core.getInput('github-token') || process.env.GITHUB_TOKEN || '';
+    const savePath = core.getInput('save-baseline');
+    if (savePath) {
+        const written = (0, baseline_1.writeBaseline)(savePath, scanned);
+        core.setOutput('baseline-path', written);
+        core.info(`Baseline written to ${written}. Upload it, then commit it to use it.`);
+    }
+    const baselinePath = core.getInput('baseline');
+    let result = scanned;
+    if (baselinePath) {
+        const loaded = await (0, baseline_github_1.actionBaseline)(baselinePath, github.context, async (repoPath, ref) => {
+            const { data } = await github.getOctokit(token).rest.repos.getContent({ ...github.context.repo, path: repoPath, ref, mediaType: { format: 'raw' } });
+            return String(data);
+        });
+        if (loaded.warning)
+            core.warning(loaded.warning);
+        if (loaded.baseline) {
+            core.info(`Baseline read from ${loaded.from}.`);
+            result = (0, baseline_1.compareWithBaseline)(scanned, loaded.baseline, core.getInput('confirm-fixed'));
+        }
+    }
     const htmlPath = path.resolve(core.getInput('html-report-path') || 'bydor-report.html');
     try {
         fs.mkdirSync(path.dirname(htmlPath), { recursive: true });
@@ -110,6 +134,6 @@ async function main() {
         }
     }
     await notify(result);
-    await (0, reporter_1.publishToGitHub)(result, failOn, core.getInput('github-token') || process.env.GITHUB_TOKEN || '');
+    await (0, reporter_1.publishToGitHub)(result, failOn, token);
 }
 main().catch((e) => core.setFailed(`Bydor error: ${e.message}`));

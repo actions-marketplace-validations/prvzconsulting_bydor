@@ -93,7 +93,30 @@ export interface FindingItem {
   pages?: string[];
 }
 
+export type BaselineState = 'still-present' | 'not-found' | 'not-rechecked';
+
+/** What a comparison with a baseline found. */
+export interface BaselineSummary {
+  savedAt: string;
+  /** Bydor version that saved the file, and this one when it differs. */
+  bydor: string;
+  currentBydor?: string;
+  /** Critical and warning findings. */
+  new: number;
+  known: number;
+  /** What became of the places the baseline lists. */
+  entries: { rule: string; severity: 'critical' | 'warning'; state: BaselineState; places: number; pages: string[] }[];
+  /** A person's statement that they fixed things. Printed only against places Bydor did not recheck. */
+  confirmed?: { by: string; date: string };
+}
+
 export interface Finding {
+  /** Name of the check that produced it. */
+  check?: string;
+  /** Set when a baseline was compared: known findings do not fail the gate. */
+  baseline?: 'new' | 'known';
+  /** The places that made a finding new. */
+  newPlaces?: string[];
   /** The places behind `detail`, one by one, when there can be several. */
   items?: FindingItem[];
   id: string;
@@ -224,6 +247,11 @@ export interface ScanResult {
   findings: Finding[];
   ignoredCount: number;
   durationMs: number;
+  /** Names of the checks that ran to the end. */
+  checksRun?: string[];
+  /** Findings hidden by the allowlist, so a baseline comparison never calls them gone. */
+  suppressed?: Finding[];
+  baseline?: BaselineSummary;
   /** Screen sizes scanned. Absent means both. */
   screens?: ('desktop' | 'mobile')[];
 }

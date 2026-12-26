@@ -1,5 +1,11 @@
 # Change log
 
+## 1.4.0 (2026-12-26)
+- Fail only on new problems: `--save-baseline` saves a run, `--baseline` judges later runs against it (Action inputs `save-baseline`, `baseline`).
+- On pull requests the baseline is read from the target branch.
+- Reports mark findings New or Known. The certificate still judges the run on its own.
+- Optional `--confirm-fixed <name>`, printed only against what the run did not recheck.
+
 ## 1.3.1 (2026-12-25)
 - Fewer false alarms: links inside closed sections, and the page behind an open pop-up window, are no longer reported as covered.
 - Libraries inside Salesforce's own components are reported as supplied by the platform (information), not as yours to upgrade.
