@@ -15,6 +15,7 @@ const api_qa_1 = require("./checks/api-qa");
 const dom_security_1 = require("./checks/dom-security");
 const exposure_1 = require("./checks/exposure");
 const layout_1 = require("./checks/layout");
+const performance_1 = require("./checks/performance");
 const hipaa_hygiene_1 = require("./checks/hipaa-hygiene");
 const payment_hygiene_1 = require("./checks/payment-hygiene");
 const privacy_a11y_1 = require("./checks/privacy-a11y");
@@ -58,6 +59,7 @@ const PAGE_CHECKS = [
     // axe-core runs on the settled page, before layout scrolls it.
     { name: 'wcag', category: 'a11y', run: wcag_1.checkWcag, module: 'a11y' },
     { name: 'layout', category: 'layout', run: layout_1.checkLayout },
+    { name: 'performance', category: 'performance', run: performance_1.checkPerformance },
 ];
 /** Names of the per-page checks in run order. Exposed so tests can pin the ordering (axe before layout). */
 /**
@@ -108,7 +110,8 @@ async function unnamedFrameworks(visit, named) {
     await look('ai', async () => (await (0, ai_hygiene_1.detectAi)(visit)).signals.size > 0);
     return seen;
 }
-const FRAMEWORK_LABEL = { web: 'Web', salesforce: 'Salesforce', fiori: 'SAP Fiori', ai: 'AI / LLM', hipaa: 'HIPAA', pci: 'PCI-DSS', gdpr: 'GDPR', wcag: 'WCAG' };
+const FRAMEWORK_LABEL = { web: 'Web', salesforce: 'Salesforce', fiori: 'SAP Fiori', ai: 'AI / LLM', hipaa: 'HIPAA', pci: 'PCI-DSS', gdpr: 'GDPR', wcag: 'WCAG',
+    performance: 'Performance', 'perf-compression': 'Performance', 'perf-caching': 'Performance', 'perf-images': 'Performance', 'perf-scripts': 'Performance', 'perf-repeated-calls': 'Performance', 'perf-dev-build': 'Performance' };
 /** The named frameworks' waits. One that crashes must not fail the scan; its check then reports on what is there. */
 async function prepareVisit(visit, named, off, stallMs, log) {
     const steps = [['fiori', 'fiori-hygiene', fiori_hygiene_1.prepareUi5], ['salesforce', 'salesforce-hygiene', salesforce_hygiene_1.prepareSalesforce], ['ai', 'ai-hygiene', ai_hygiene_1.prepareAi]];
@@ -259,7 +262,11 @@ async function scan(opts, secrets, signal) {
     const frameworks = opts.frameworks ?? ['web'];
     const selection = (0, options_1.complianceFor)(frameworks);
     const off = new Set(opts.disabledChecks ?? []);
-    const wanted = (c) => !off.has(c.name) && (!c.framework || frameworks.includes(c.framework));
+    // Naming only performance asks for performance alone; naming anything with it keeps the basic checks.
+    const performanceOnly = frameworks.length > 0 && frameworks.every(performance_1.isPerfName);
+    const perf = (0, performance_1.perfChecksFor)(frameworks).length > 0;
+    const wanted = (c) => !off.has(c.name) && (!c.framework || frameworks.includes(c.framework))
+        && (c.name === 'performance' ? perf : !performanceOnly);
     const pageChecks = PAGE_CHECKS.filter((c) => wanted(c) && (!c.module || selection.modules.includes(c.module)));
     const unnamed = new Set();
     let state = opts.auth?.storageStatePath ? (0, auth_1.loadStorageState)(opts.auth.storageStatePath) : undefined;
@@ -405,8 +412,9 @@ async function scan(opts, secrets, signal) {
                 // SAPUI5 renders asynchronously: wait (bounded) for it before any check judges the page.
                 for (const v of visits) {
                     await prepareVisit(v, frameworks, off, stallMs, log);
-                    for (const f of await unnamedFrameworks(v, frameworks))
-                        unnamed.add(f);
+                    if (!performanceOnly)
+                        for (const f of await unnamedFrameworks(v, frameworks))
+                            unnamed.add(f);
                 }
             }
             catch (e) {
@@ -426,6 +434,9 @@ async function scan(opts, secrets, signal) {
                 });
                 continue;
             }
+            // Without the layout check nothing else would say the page itself failed to load.
+            if (performanceOnly && isEntry && visits[0].mainStatus >= 400)
+                throw new Error(`Could not load ${(0, secrets_1.redactUrl)(opts.targetUrl)}: HTTP ${visits[0].mainStatus}`);
             used++;
             pages.push(route);
             log(`Checking ${route}`);
@@ -459,11 +470,18 @@ async function scan(opts, secrets, signal) {
                 remediation: 'Remove the names from the disable-checks setting to run them again.', location: pages[0], routes: [pages[0]],
             });
         }
+        if (performanceOnly) {
+            found.push({
+                id: 'scan/performance-only', category: 'performance', severity: 'info', title: 'Only performance was checked',
+                detail: 'No security, layout or compliance check ran. A pass says nothing about those.',
+                remediation: 'Add web (or your platform) to the framework setting to run the other checks too.', location: pages[0], routes: [pages[0]],
+            });
+        }
         // Sessions can be refreshed during the scan.
         secrets.push(...(await refreshedSessionSecrets(contexts)));
         // Allowlist first, so ignoring one route does not hide the same issue on another.
         const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
-        return { ...(opts.auth ? { signedIn: true } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+        return { ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: (0, performance_1.performanceChecked)(frameworks) } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
             ...(maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
     }
     finally {
@@ -508,6 +526,7 @@ async function captureResponse(resp, viewport) {
         return {
             url: resp.url(), method: req.method(), status: resp.status(), resourceType: rt,
             contentType, headers: map, setCookies: cookies, requestHeaders: reqHeaders, body, requestBody, viewport,
+            transferBytes: /event-stream/i.test(contentType) ? undefined : await (0, async_1.withTimeout)(req.sizes(), 2_000).then((z) => z.responseBodySize, () => undefined),
         };
     }
     catch {

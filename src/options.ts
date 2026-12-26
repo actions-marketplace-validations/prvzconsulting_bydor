@@ -67,7 +67,7 @@ export function complianceFor(frameworks: readonly Framework[]): ComplianceSelec
 /** Required: one of FRAMEWORKS, or a comma list for a site that is more than one. */
 export function parseFramework(v: string | undefined): Framework[] {
   const tokens = list(v);
-  const use = `Use ${FRAMEWORKS.map((f) => `'${f}'`).join(', ')}, or a comma-separated list. 'web' runs the basic checks only; every other name adds its own.`;
+  const use = `Use ${FRAMEWORKS.map((f) => `'${f}'`).join(', ')}, or a comma-separated list. 'web' runs the basic checks only; every other name adds its own. 'performance' or 'perf-<check>' alone runs only performance.`;
   if (!tokens.length) throw new Error(`framework is required. ${use}`);
   if (!tokens.every((t) => (FRAMEWORKS as readonly string[]).includes(t))) throw new Error(`Invalid framework "${v}". ${use}`);
   return tokens as Framework[];

@@ -72,6 +72,7 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
     '',
     `**Target:** \`${maskSensitive(redactUrl(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length}${result.signedIn ? ' · **Scanned signed in**' : ''} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
       (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
+    ...(result.performanceChecked ? ['', result.performanceChecked] : []),
     '',
     ...(v.info ? [`> 🔵 ${INFO_NOTE}`, ''] : []),
     '| Status | Area | Check | Finding | Fix |',

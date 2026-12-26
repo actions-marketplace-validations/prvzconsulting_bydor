@@ -47,7 +47,7 @@ function buildReport(result, scannedAt = new Date()) {
     ].filter(Boolean).join(' ');
     return {
         schemaVersion: exports.SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
-        pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn,
+        pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
     };
 }
 /** The report to show when a scan could not run at all. */

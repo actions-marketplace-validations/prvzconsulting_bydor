@@ -13,7 +13,7 @@ import { main } from './lib';
 
 const ROOT = path.join(__dirname, '..', '..');
 const RESULTS = path.join(__dirname, '.results');
-const CATEGORIES = 'secrets|headers|cors|dom|api|layout|pci|hipaa|gdpr|a11y|fiori|salesforce|ai|payment|scan';
+const CATEGORIES = 'secrets|headers|cors|dom|api|layout|pci|hipaa|gdpr|a11y|fiori|salesforce|ai|perf|payment|scan';
 
 function walk(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);

@@ -14,6 +14,7 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
 - **Salesforce Experience Cloud / LWC:** with `framework: salesforce`, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene)).
 - **AI / LLM integrations:** with `framework: ai`, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene)).
+- **Performance:** with `framework: performance`, missing compression and caching, oversized images, heavy scripts, repeated API calls and development builds ([details](#performance)).
 - **SAP Fiori / SAPUI5:** with `framework: fiori`, unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene)).
 
 ## Secret detection
@@ -46,7 +47,7 @@ The library list is a dated copy of [Retire.js](https://github.com/RetireJS/reti
 
 ## Choose what to check: `framework`
 
-Every scan names what the site is. Nothing is chosen by detection. The basic checks (secrets, headers, CORS, DOM, API QA, layout and exposure) always run; each name adds its own checks.
+Every scan names what the site is. Nothing is chosen by detection. The basic checks (secrets, headers, CORS, DOM, API QA, layout and exposure) always run, unless you name only performance; each name adds its own checks.
 
 | `framework` | Adds |
 |---|---|
@@ -58,10 +59,39 @@ Every scan names what the site is. Nothing is chosen by detection. The basic che
 | `pci` | checkout and card hygiene |
 | `gdpr` | tracking before consent |
 | `wcag` | accessibility (axe-core) |
+| `performance`, `perf-<check>` | [delivery and build checks](#performance). Named alone, nothing else runs |
 
 Use a comma list for a site that is more than one, such as `salesforce,ai`. It is required: without it the scan stops and lists the names. If a scan sees Salesforce, SAP Fiori or AI traffic that was not named, it reports `scan/framework-not-named` (warning) and runs none of those checks. It does not warn about `hipaa`, `pci`, `gdpr` or `wcag`, so name each one you need.
 
 **Switching a check off.** `--disable-checks` (Action input `disable-checks`) takes a comma list of: `secrets`, `dom-security`, `source-maps`, `libraries`, `page-data`, `headers`, `cors`, `api-qa`, `layout`, `salesforce-hygiene`, `fiori-hygiene`, `ai-hygiene`, `hipaa-hygiene`, `payment-hygiene`, `privacy-a11y`, `wcag`. The report then says which were off (`scan/checks-off`, information only).
+
+## Performance
+
+How your site is delivered and built. It reads what one page load already fetched: no extra requests, no load or stress testing, no score. Every finding is **information**, so it never fails a build.
+
+Name it alone to check performance only, with no security, layout or compliance checks. The report says so, and its certificate is titled "Performance Check", not a release sign-off. Name it with others, such as `web,performance`, to run both.
+
+| `framework` | Command line | Reports | Limitations |
+|---|---|---|---|
+| `performance` | `perf all <url>` | All six below | |
+| `perf-compression` | `perf compression <url>` | Text, script, style and JSON files over 2 KB sent without gzip or Brotli | This site's own files only, not a CDN's or a third party's |
+| `perf-caching` | `perf caching <url>` | Files with a build hash in their name that the browser keeps for less than 30 days | This site's own files only. A hash it does not recognise (short, or without two digits) is skipped, and so are files without a hash |
+| `perf-images` | `perf images <url>` | Images over twice their shown size, with more than 100 KB beyond what a high-density screen needs | `<img>` only: not CSS backgrounds. Lazy images that never loaded are not seen |
+| `perf-scripts` | `perf scripts <url>` | More than 500 KB of script (as sent) to open one page, own and third party | Size only: not how long the script takes to run, or how much of it is used |
+| `perf-repeated-calls` | `perf repeated-calls <url>` | The same call to your own API three or more times in one page load | A page that polls on purpose is reported too. Nothing is clicked, so only calls made on load are seen |
+| `perf-dev-build` | `perf dev-build <url>` | A Vite or Next.js development server, or a React or Vue development build | Other frameworks are not recognised, and a build with these signs removed is not caught, so no finding is not proof. Skipped on `localhost` |
+
+```bash
+npm run test:local -- perf dev-build https://app.example.com
+npm run test:local -- perf images,scripts https://app.example.com --max-pages 10 --html --open
+npm run test:local -- https://app.example.com --framework web,performance
+```
+
+In the GitHub Action, put the same names in `framework`:
+
+```yaml
+    framework: perf-dev-build     # or: performance, or web,performance
+```
 
 ## Quick start
 

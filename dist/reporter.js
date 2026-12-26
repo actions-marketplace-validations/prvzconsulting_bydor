@@ -97,6 +97,7 @@ function renderMarkdown(input, failOn) {
         '',
         `**Target:** \`${(0, phi_mask_1.maskSensitive)((0, secrets_1.redactUrl)(result.targetUrl))}\` · **Pages scanned:** ${result.pages.length}${result.signedIn ? ' · **Scanned signed in**' : ''} · **Fail on:** \`${failOn}\` · 🔴 ${v.critical} critical · 🟡 ${v.warning} warning · 🔵 ${v.info} info · 🟢 ${v.pass} passed` +
             (result.ignoredCount ? ` · ${result.ignoredCount} ignored by allowlist` : ''),
+        ...(result.performanceChecked ? ['', result.performanceChecked] : []),
         '',
         ...(v.info ? [`> 🔵 ${exports.INFO_NOTE}`, ''] : []),
         '| Status | Area | Check | Finding | Fix |',

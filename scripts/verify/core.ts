@@ -9,6 +9,8 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
+import { checkPerformance } from '../../src/checks/performance';
 import * as http from 'node:http';
 import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -466,6 +468,45 @@ const scenarios: Scenario[] = [
       r.has(await at(403, true), 'layout/access-refused', 'warning');
       r.has(await at(401, true), 'layout/main-status', 'critical');
       r.has(await at(403, false), 'layout/main-status', 'critical');
+    },
+  },
+  {
+    name: 'performance',
+    describe: 'named alone, performance runs no other check and reports each planted delivery fault; with web, both run',
+    async run(r) {
+      // A stored (uncompressed) 600x400 PNG, shown at 60x40.
+      const png = () => {
+        const chunk = (type: string, data: Buffer) => { const out = Buffer.alloc(data.length + 12); out.writeUInt32BE(data.length, 0); out.write(type, 4); data.copy(out, 8); out.writeUInt32BE(zlib.crc32(out.subarray(4, data.length + 8)), data.length + 8); return out; };
+        const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(600, 0); ihdr.writeUInt32BE(400, 4); ihdr[8] = 8; ihdr[9] = 2;
+        return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.alloc((600 * 3 + 1) * 400), { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
+      };
+      const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}): Handler => (_q, res) => { res.writeHead(200, { 'content-type': type, ...headers }); res.end(body); };
+      const routes = {
+        '/': send('text/html', '<!doctype html><html lang="en"><head><title>p</title></head><body><main><img src="/hero.png" width="60" height="40" alt="h"></main><script src="/assets/index-C3z3r5X9.js"></script><script>for (let i = 0; i < 3; i++) fetch("/api/me")</script></body></html>'),
+        '/assets/index-C3z3r5X9.js': send('application/javascript', '// filler line\n'.repeat(45_000)),
+        '/hero.png': send('image/png', png()),
+        '/api/me': send('application/json', '{}', { 'cache-control': 'no-store' }),
+      };
+      const alone = (await scanRoutes(routes, '/', { framework: ['performance'] })).result;
+      for (const id of ['perf/compression', 'perf/caching', 'perf/images', 'perf/scripts', 'perf/repeated-calls']) r.has(alone, id, 'info');
+      r.lacks(alone, 'perf/dev-build', 'on your own computer');
+      r.has(alone, 'scan/performance-only', 'info');
+      r.check('nothing but performance ran', alone.findings.every((f) => f.category === 'performance') && alone.performanceOnly === true, alone.findings.map((f) => f.id).join(), ['feature:performance-only']);
+      for (const [name, text] of [['HTML', generateHtmlReport(alone, alone.targetUrl, 'critical')], ['certificate', generateCertificateHtml(alone, 'critical', {})], ['Markdown', renderMarkdown(alone, 'critical')]]) r.match(`the ${name} report says what was checked`, text, /Performance checks run: compression/);
+      const sheet = generateCertificateHtml(alone, 'critical', {});
+      r.check('its certificate is titled Performance Check and says security was not checked', /<h1>Performance Check<\/h1>/.test(sheet) && /Security not checked/.test(sheet) && !/Sign-Off Certificate/.test(sheet), 'wrong heading', ['feature:performance-only']);
+      r.check('a full scan keeps the sign-off certificate', /Sign-Off Certificate/.test(generateCertificateHtml({ ...alone, performanceOnly: false }, 'critical', {})), 'heading changed', ['feature:performance-only']);
+      r.match('the report does not call it ready to release', generateHtmlReport(alone, alone.targetUrl, 'critical'), /Only performance was checked/);
+      const both = (await scanRoutes(routes, '/', { framework: ['web', 'perf-compression'] })).result;
+      r.has(both, 'perf/compression', 'info'); r.has(both, 'headers/csp-missing', 'warning'); r.lacks(both, 'perf/images', 'when it was not named');
+      const ctx = fakeContext('https://app.example/', { requests: [{ url: 'https://app.example/@vite/client' }] as never }, { framework: 'perf-dev-build' });
+      r.has(await checkPerformance(ctx), 'perf/dev-build', 'info');
+      r.has(await checkPerformance(fakeContext('https://app.example/', {}, { framework: 'perf-dev-build' })), 'perf/ok', 'pass');
+      const fx = await serveRoutes(routes);
+      try {
+        const cli = await runCli(['perf', 'compression', `${fx.origin}/`, '--fast']);
+        r.check('the CLI shortcut runs the one check', cli.code === 0 && /perf\/compression/.test(cli.stdout) && !/headers\//.test(cli.stdout), `exit ${cli.code}: ${cli.stderr.slice(0, 200)}`, ['feature:performance-only']);
+      } finally { await fx.close(); }
     },
   },
   {

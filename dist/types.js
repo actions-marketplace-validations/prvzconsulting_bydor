@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CHECK_NAMES = exports.FRAMEWORKS = exports.COMPLIANCE_MODULES = exports.CATEGORIES = void 0;
+exports.CHECK_NAMES = exports.FRAMEWORKS = exports.PERF_CHECKS = exports.COMPLIANCE_MODULES = exports.CATEGORIES = void 0;
 /** Every finding category. Adding one here is all the reporters need. */
 exports.CATEGORIES = {
     secrets: { group: 'Security', label: 'Secrets', summary: 'Secrets' },
@@ -16,10 +16,14 @@ exports.CATEGORIES = {
     fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
     salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },
     ai: { group: 'Framework', label: 'AI / LLM integration hygiene', summary: 'AI/LLM' },
+    performance: { group: 'Performance', label: 'Delivery & build', summary: 'Delivery' },
 };
 /** Compliance modules that can be switched on or off with --compliance. */
 exports.COMPLIANCE_MODULES = ['pci', 'hipaa', 'gdpr', 'a11y'];
-exports.FRAMEWORKS = ['web', 'salesforce', 'fiori', 'ai', 'hipaa', 'pci', 'gdpr', 'wcag'];
+/** What the site is built with. Named by the user: nothing is run on the strength of detection. */
+/** The performance checks, each of which can be named alone as `perf-<name>`. */
+exports.PERF_CHECKS = ['compression', 'caching', 'images', 'scripts', 'repeated-calls', 'dev-build'];
+exports.FRAMEWORKS = ['web', 'salesforce', 'fiori', 'ai', 'hipaa', 'pci', 'gdpr', 'wcag', 'performance', ...exports.PERF_CHECKS.map((c) => `perf-${c}`)];
 /** The names that switch a single check off. */
 exports.CHECK_NAMES = ['secrets', 'dom-security', 'source-maps', 'libraries', 'page-data', 'payment-hygiene', 'hipaa-hygiene', 'privacy-a11y',
-    'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa'];
+    'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa', 'performance'];

@@ -7,12 +7,17 @@ import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
+import { PERF_CHECKS } from './types';
 import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
 import { evaluate, renderMarkdown } from './reporter';
 import { runScan } from './scanner';
 import { buildReport } from './api';
 
 const USAGE = `Usage: npm run test:local -- <url> [options]
+       npm run test:local -- perf <check> <url> [options]
+
+  perf <check>           Performance only, no security checks. <check>: all | compression | caching | images |
+                         scripts | repeated-calls | dev-build, or a comma list. Information only.
 
   --headers '<json>'     Extra headers for the target origin, e.g. '{"x-vercel-protection-bypass":"..."}'
   --auth user:pass       HTTP Basic Auth
@@ -28,6 +33,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --notify-on <when>     fail (default) | all. Alias: --slack-on
   --framework <name>     Required: web | salesforce | fiori | ai | hipaa | pci | gdpr | wcag, or a comma list.
                          Basic checks always run; anything else runs only when named. 'web' adds nothing.
+                         performance (or perf-<check>) alone runs only performance; web,performance runs both.
                          pci (PCI-DSS), hipaa, gdpr, wcag (WCAG 2.x): technical checks, not certification.
                          fiori is SAP Fiori / SAPUI5; salesforce is Experience Cloud / LWC.
   --disable-checks <a,b> Switch single checks off for this scan. The report lists them.
@@ -39,6 +45,15 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
   -h, --help
 Exit code: 0 pass, 1 gate failed, 2 error.`;
+
+/** `perf <check|all> <url>` is short for `<url> --framework perf-<check>`. */
+function perfCommand(argv: string[]): string[] {
+  if (argv[0] !== 'perf') return argv;
+  const [, what, ...rest] = argv;
+  const names = (what ?? '').split(',').filter(Boolean);
+  if (!names.length || names.some((n) => n !== 'all' && !(PERF_CHECKS as readonly string[]).includes(n))) throw new Error(`Use: perf <all|${PERF_CHECKS.join('|')}> <url>`);
+  return [...rest, '--framework', names.map((n) => (n === 'all' ? 'performance' : `perf-${n}`)).join(',')];
+}
 
 const DEFAULT_HTML = 'bydor-report.html';
 const OPTIONAL_PATHS: Record<string, string> = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf' };
@@ -64,7 +79,7 @@ function openInBrowser(file: string): void {
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
-    args: normalizeArgv(process.argv.slice(2)),
+    args: normalizeArgv(perfCommand(process.argv.slice(2))),
     allowPositionals: true,
     options: {
       headers: { type: 'string' },

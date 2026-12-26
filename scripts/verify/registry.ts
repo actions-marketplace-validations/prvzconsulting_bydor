@@ -19,7 +19,8 @@ export const FINDING_IDS: string[] = [
   ...group('payment', ['insecure-checkout', 'raw-card-input', 'checkout-csp-or-sri', 'not-analyzed', 'ok']),
   ...group('hipaa', ['phi-in-url-or-console', 'third-party-tracker', 'cacheable-portal-page', 'ok']),
   ...group('gdpr', ['pre-consent-tracker', 'tracker-despite-gpc', 'ok']),
-  'scan/failed', 'scan/framework-not-named', 'scan/checks-off',
+  'scan/failed', 'scan/framework-not-named', 'scan/checks-off', 'scan/performance-only',
+  ...group('perf', ['compression', 'caching', 'images', 'scripts', 'repeated-calls', 'dev-build', 'ok']),
   ...group('ai', ['endpoint-inventory', 'key-in-request', 'key-in-storage', 'key-in-bundle', 'open-proxy', 'prompt-or-tools-exposed', 'verbose-provider-error', 'unsafe-html-render', 'not-settled', 'ok']),
   ...group('fiori', ['unsafe-html-control', 'odata-csrf-or-exposure', 'odata-batch-error', 'odata-anonymous-data', 'odata-verbose-error', 'csrf-weak', 'debug-mode', 'outdated-ui5',
     'session-cache-hygiene', 'session-cookie-flags', 'icon-button-no-label', 'table-no-label', 'stuck-blocklayer', 'not-settled', 'ok']),
@@ -34,7 +35,7 @@ export const FEATURES: string[] = [
   'feature:report-markdown', 'feature:report-html', 'feature:report-pdf', 'feature:report-json', 'feature:webhooks',
   'feature:cli', 'feature:cli-output', 'feature:cli-html', 'feature:cli-pdf', 'feature:cli-help', 'feature:cli-validation', 'feature:cli-headers', 'feature:cli-basic-auth',
   'feature:exit-code', 'feature:fail-on', 'feature:config-allowlist',
-  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json', 'feature:session-state-timeout',
+  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json', 'feature:session-state-timeout', 'feature:performance-only',
 ];
 
 /** IDs that need something a local harness cannot provide. Each is still unit-tested in `npm test`. */

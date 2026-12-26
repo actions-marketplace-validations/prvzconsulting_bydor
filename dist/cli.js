@@ -42,11 +42,16 @@ const config_1 = require("./config");
 const auth_1 = require("./auth");
 const webhook_reporter_1 = require("./webhook-reporter");
 const pdf_reporter_1 = require("./pdf-reporter");
+const types_1 = require("./types");
 const options_1 = require("./options");
 const reporter_1 = require("./reporter");
 const scanner_1 = require("./scanner");
 const api_1 = require("./api");
 const USAGE = `Usage: npm run test:local -- <url> [options]
+       npm run test:local -- perf <check> <url> [options]
+
+  perf <check>           Performance only, no security checks. <check>: all | compression | caching | images |
+                         scripts | repeated-calls | dev-build, or a comma list. Information only.
 
   --headers '<json>'     Extra headers for the target origin, e.g. '{"x-vercel-protection-bypass":"..."}'
   --auth user:pass       HTTP Basic Auth
@@ -62,6 +67,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --notify-on <when>     fail (default) | all. Alias: --slack-on
   --framework <name>     Required: web | salesforce | fiori | ai | hipaa | pci | gdpr | wcag, or a comma list.
                          Basic checks always run; anything else runs only when named. 'web' adds nothing.
+                         performance (or perf-<check>) alone runs only performance; web,performance runs both.
                          pci (PCI-DSS), hipaa, gdpr, wcag (WCAG 2.x): technical checks, not certification.
                          fiori is SAP Fiori / SAPUI5; salesforce is Experience Cloud / LWC.
   --disable-checks <a,b> Switch single checks off for this scan. The report lists them.
@@ -73,6 +79,16 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
   -h, --help
 Exit code: 0 pass, 1 gate failed, 2 error.`;
+/** `perf <check|all> <url>` is short for `<url> --framework perf-<check>`. */
+function perfCommand(argv) {
+    if (argv[0] !== 'perf')
+        return argv;
+    const [, what, ...rest] = argv;
+    const names = (what ?? '').split(',').filter(Boolean);
+    if (!names.length || names.some((n) => n !== 'all' && !types_1.PERF_CHECKS.includes(n)))
+        throw new Error(`Use: perf <all|${types_1.PERF_CHECKS.join('|')}> <url>`);
+    return [...rest, '--framework', names.map((n) => (n === 'all' ? 'performance' : `perf-${n}`)).join(',')];
+}
 const DEFAULT_HTML = 'bydor-report.html';
 const OPTIONAL_PATHS = { '--html': DEFAULT_HTML, '--pdf': 'bydor-certificate.pdf' };
 /** Lets `--html` and `--pdf` be used without a value: insert the default path if the next token is absent, a flag, or the URL. */
@@ -96,7 +112,7 @@ function openInBrowser(file) {
 }
 async function main() {
     const { values, positionals } = (0, node_util_1.parseArgs)({
-        args: normalizeArgv(process.argv.slice(2)),
+        args: normalizeArgv(perfCommand(process.argv.slice(2))),
         allowPositionals: true,
         options: {
             headers: { type: 'string' },

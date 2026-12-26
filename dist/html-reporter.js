@@ -9,7 +9,9 @@ const reporter_1 = require("./reporter");
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const LABEL = { critical: 'Critical', warning: 'Warning', info: 'Info', pass: 'Pass' };
 const ORDER = ['critical', 'warning', 'info', 'pass'];
-function riskSummary(critical, warning, failed) {
+function riskSummary(critical, warning, failed, performanceOnly = false) {
+    if (performanceOnly)
+        return 'Only performance was checked: how the site is delivered and built. Nothing here blocks a release, and it says nothing about security.';
     if (critical > 0) {
         return `This build is <b>not ready to release</b>: ${critical} critical issue${critical === 1 ? '' : 's'} could expose data or break the product for customers and should be fixed first.`;
     }
@@ -27,8 +29,8 @@ function certificateBlock(result, target, when, failOn, git, omitted, summary) {
     return `
 <section class="cert">
   <div class="brand">Bydor</div>
-  <h1>Production Readiness &amp; QA Sign-Off Certificate</h1>
-  <div class="stamp ${verdict}">${verdict}</div>
+  <h1>${result.performanceOnly ? 'Performance Check' : 'Production Readiness &amp; QA Sign-Off Certificate'}</h1>
+  <div class="stamp ${verdict}">${verdict}</div>${result.performanceOnly ? '\n  <p><b>Security not checked</b></p>' : ''}
   <table>
     ${row('Target URL', esc(target))}
     ${row('Pages scanned', String(result.pages.length))}
@@ -46,6 +48,7 @@ function certificateBlock(result, target, when, failOn, git, omitted, summary) {
   ${v.info ? `<p class="scope">${esc(reporter_1.INFO_NOTE)}</p>` : ''}
   <div class="sign"><span>Reviewed by</span><span>Signature</span><span>Date</span></div>
   <p class="scope">This certificate records the result of automated, black-box checks of the pages scanned${summary ? '' : ' (listed in this report)'} at the time shown. It is not a penetration test or a guarantee that no defects exist. Git references identify the CI run and are not verified against the deployed build.</p>
+  ${result.performanceChecked ? `<p class="scope">${esc(result.performanceChecked)}</p>` : ''}
   ${result.pageSelection ? `<p class="scope">${esc(result.pageSelection)}</p>` : ''}
   <p class="scope">${FOOTER_LINK}</p>
 </section>`;
@@ -200,7 +203,7 @@ ${options.certificate ? certificateBlock(result, target, when.toISOString().repl
     <div class="brand">Bydor &middot; Release Gate</div>
     <h1>Security &amp; Production Readiness Report</h1>
     <div class="meta"><b>Target:</b> ${esc(target)} &middot; <b>Pages scanned:</b> ${result.pages.length}${result.signedIn ? ' &middot; <b>Scanned signed in</b>' : ''}<br>
-      <b>Scanned:</b> ${esc(when.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'))} &middot; <b>Duration:</b> ${(result.durationMs / 1000).toFixed(1)}s &middot; <b>Fail on:</b> ${esc(failOn)}${result.pageSelection ? `<br>${esc(result.pageSelection)}` : ''}</div>
+      <b>Scanned:</b> ${esc(when.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'))} &middot; <b>Duration:</b> ${(result.durationMs / 1000).toFixed(1)}s &middot; <b>Fail on:</b> ${esc(failOn)}${result.performanceChecked ? `<br>${esc(result.performanceChecked)}` : ''}${result.pageSelection ? `<br>${esc(result.pageSelection)}` : ''}</div>
   </div>
   <div class="actions">
     <button class="print-btn" onclick="window.print()">Print / Save as PDF</button><br>
@@ -214,7 +217,7 @@ ${options.certificate ? certificateBlock(result, target, when.toISOString().repl
   <div class="card warning"><div class="k">Warnings</div><div class="n">${v.warning}</div></div>
   <div class="card pass"><div class="k">Passed checks</div><div class="n">${v.pass}</div></div>
 </div>
-<p class="summary">${riskSummary(v.critical, v.warning, v.failed)}${result.ignoredCount ? ` <i>(${result.ignoredCount} finding${result.ignoredCount === 1 ? '' : 's'} suppressed by the team allowlist.)</i>` : ''}</p>
+<p class="summary">${riskSummary(v.critical, v.warning, v.failed, result.performanceOnly)}${result.ignoredCount ? ` <i>(${result.ignoredCount} finding${result.ignoredCount === 1 ? '' : 's'} suppressed by the team allowlist.)</i>` : ''}</p>
 ${omitted ? `<p class="summary"><b>${esc(omitted)}</b></p>` : ''}
 ${cards}
 ${!summary && (numbered || (options.certificate && result.pages.length > 1)) ? `<section class="group"><h2 class="gh">Pages by number <span>(${labels.length})</span></h2><ol class="pages">${labels.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></section>` : ""}

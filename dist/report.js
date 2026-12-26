@@ -60,6 +60,7 @@ function renderReportMarkdown(input, failOn, choice = {}) {
         '',
         `${text(target)} · ${result.pages.length} page(s) · ${v.critical} critical, ${v.warning} warning, ${v.info} info, ${v.pass} passed`,
         ...(result.signedIn ? ['', 'Scanned signed in.'] : []),
+        ...(result.performanceChecked ? ['', text(result.performanceChecked)] : []),
         ...(result.pageSelection ? ['', text(result.pageSelection)] : []),
         ...(omitted ? ['', `**${text(omitted)}**`] : []),
         ...(v.info ? ['', reporter_1.INFO_NOTE] : []),
@@ -92,6 +93,8 @@ function buildReportJson(input, failOn, choice = {}) {
         selection: { included, total, note: omitted },
         pageSelection: result.pageSelection,
         signedIn: result.signedIn,
+        performanceChecked: result.performanceChecked,
+        performanceOnly: result.performanceOnly,
         issues: chosen.map(({ location: _l, routes, detail, items, remediation, ...i }) => ({
             ...i, pages: routes ?? [],
             ...(choice.detail === 'summary' ? {} : { detail, items, ...(choice.fixes === false ? {} : { remediation }) }),

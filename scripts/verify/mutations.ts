@@ -63,6 +63,11 @@ export const MUTANTS: Mutant[] = [
   M('core', 'spec-endpoint-never-exposed', 'src/checks/api-qa.ts', 'const exposed = declared ||', 'const exposed = false &&', ['api-qa'], 'an unauthenticated documented endpoint is not reported'),
   M('core', 'hipaa-warns-nothing', 'src/checks/hipaa-hygiene.ts', 'if (!sensitiveRoute || salesforce) continue;', 'if (true) continue;', ['hipaa-phi'], 'PHI routes are never inspected'),
 
+  M('core', 'perf-alone-runs-everything', 'src/scanner.ts', "(c.name === 'performance' ? perf : !performanceOnly)", "(c.name === 'performance' ? perf : true)", ['performance'], 'asking for performance alone runs every check'),
+  M('core', 'perf-compression-inverted', 'src/checks/performance.ts', "!r.headers['content-encoding']", "r.headers['content-encoding']", ['performance'], 'compression is judged backwards'),
+  M('core', 'perf-repeat-limit', 'src/checks/performance.ts', 'repeats: 3,', 'repeats: 30,', ['performance'], 'repeated calls are not noticed'),
+  M('core', 'perf-images-never', 'src/checks/performance.ts', 'imageWastedBytes: 100 * 1024,', 'imageWastedBytes: 100 * 1024 * 1024,', ['performance'], 'oversized images are not noticed'),
+
   // ── Salesforce ──────────────────────────────────────────────────────────────────────────────────
   M('salesforce', 'one-signal-is-enough', 'src/scanner.ts', '(await detectSalesforce(visit)).size >= 2', '(await detectSalesforce(visit)).size >= 1', ['dormant-and-forced'], 'one weak signal is enough to warn that Salesforce was not named'),
   M('salesforce', 'signed-in-treated-as-guest', 'src/checks/salesforce-hygiene.ts', 'if (!ctx.authenticated) {', 'if (true) {', ['signed-in'], 'guest-only checks run on signed-in scans'),

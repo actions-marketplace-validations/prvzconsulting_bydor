@@ -41,7 +41,7 @@ inputs:
     required: false
     default: ''
   framework:
-    description: "What to check the site as: web, salesforce, fiori, ai, hipaa, pci, gdpr or wcag, or a comma list (salesforce,hipaa). Basic checks always run; anything else runs only when named. 'web' adds nothing."
+    description: "What to check the site as: web, salesforce, fiori, ai, hipaa, pci, gdpr or wcag, or a comma list (salesforce,hipaa). Basic checks always run; anything else runs only when named. 'web' adds nothing. performance (or perf-compression, perf-caching, perf-images, perf-scripts, perf-repeated-calls, perf-dev-build) alone runs only performance; add web to run both."
     required: true
   disable-checks:
     description: 'Comma list of checks to switch off for this run, for example secrets,cors. The report lists them.'

@@ -70,6 +70,8 @@ export interface ScanReport {
   ignoredCount: number;
   findings: ReportFinding[];
   pageSelection?: string;
+  performanceChecked?: string;
+  performanceOnly?: boolean;
 }
 
 const ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2, pass: 3 };
@@ -99,7 +101,7 @@ export function buildReport(result: ScanResult, scannedAt = new Date()): ScanRep
   ].filter(Boolean).join(' ');
   return {
     schemaVersion: SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
-    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn,
+    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
   };
 }
 

@@ -1,5 +1,10 @@
 # Change log
 
+## 1.3.0 (2026-12-25)
+- New performance checks, information only: compression, caching, oversized images, heavy scripts, repeated API calls and development builds.
+- `framework: performance` or `perf-<check>` alone runs only performance; with other names it runs both. CLI shortcut: `perf <check|all> <url>`.
+- Performance reports list what was checked. A performance-only certificate is titled "Performance Check" and says security was not checked.
+
 ## 1.2.0 (2026-12-25)
 - `framework` is required and there is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list.
 - The `compliance` input and `--compliance` flag are removed; name the areas in `framework`.

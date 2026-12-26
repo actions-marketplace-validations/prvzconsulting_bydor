@@ -79,7 +79,7 @@ function complianceFor(frameworks) {
 /** Required: one of FRAMEWORKS, or a comma list for a site that is more than one. */
 function parseFramework(v) {
     const tokens = list(v);
-    const use = `Use ${types_1.FRAMEWORKS.map((f) => `'${f}'`).join(', ')}, or a comma-separated list. 'web' runs the basic checks only; every other name adds its own.`;
+    const use = `Use ${types_1.FRAMEWORKS.map((f) => `'${f}'`).join(', ')}, or a comma-separated list. 'web' runs the basic checks only; every other name adds its own. 'performance' or 'perf-<check>' alone runs only performance.`;
     if (!tokens.length)
         throw new Error(`framework is required. ${use}`);
     if (!tokens.every((t) => types_1.FRAMEWORKS.includes(t)))
