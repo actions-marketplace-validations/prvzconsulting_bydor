@@ -1,5 +1,8 @@
 # Change log
 
+## 1.4.1 (2026-12-26)
+- Baseline: CORS, API and header findings that quote an address now match when one run loads one page and another loads several.
+
 ## 1.4.0 (2026-12-26)
 - Fail only on new problems: `--save-baseline` saves a run, `--baseline` judges later runs against it (Action inputs `save-baseline`, `baseline`).
 - On pull requests the baseline is read from the target branch.

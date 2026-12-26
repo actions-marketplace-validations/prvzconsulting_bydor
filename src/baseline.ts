@@ -58,10 +58,10 @@ function pagePath(url: string, origins: string[]): string {
 }
 
 /** What changes from one build or visit to the next, taken out before a place is hashed. */
-export function cleanPlace(what: string, page: string, origins: string[]): string {
+export function cleanPlace(what: string, own: string[], origins: string[]): string {
   let text = what;
   // A finding seen on several pages says "this page" where one seen on a single page quotes the address.
-  if (page !== SITE) text = text.replace(new RegExp(`${escapeRe(page)}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
+  for (const url of own) text = text.replace(new RegExp(`${escapeRe(url)}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
   return withoutOrigins(stableText(text), origins)
     // Build folders and build hashes in file names: app-DiwrgTda.js, main.3f9a2b1c.css.
     .replace(/(\/_next\/static\/)(?!chunks\/|css\/|media\/)[^/\s]+\//g, '$1…/')
@@ -85,8 +85,9 @@ function unitsOf(f: Finding, result: ScanResult, origins: string[]): Unit[] {
   return places.flatMap((place) => {
     const urls = place.pages?.length ? place.pages : f.routes?.length ? f.routes : [result.targetUrl];
     return urls.map((url) => {
-      const page = siteWide(rule) ? SITE : pagePath(url, origins);
-      return { page, hash: hashOf(cleanPlace(place.what, siteWide(rule) ? SITE : url, origins)), what: place.what };
+      // A site-wide problem quotes the addresses it was seen at, such as an API's, so all of them are its own.
+      const site = siteWide(rule);
+      return { page: site ? SITE : pagePath(url, origins), hash: hashOf(cleanPlace(place.what, site ? urls : [url], origins)), what: place.what };
     });
   });
 }
