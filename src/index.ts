@@ -1,13 +1,12 @@
 import * as core from '@actions/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writeExecutiveReport } from './executive-reporter';
 import { generateHtmlReport } from './html-reporter';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
-import { parseBasicAuth, parseCompliance, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
 import { publishToGitHub } from './reporter';
 import { runScan } from './scanner';
 
@@ -46,7 +45,8 @@ async function main(): Promise<void> {
     });
     return runScan({
       openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, auth,
-      compliance: parseCompliance(core.getInput('compliance')), framework: parseFramework(core.getInput('framework')),
+      frameworks: parseFramework(core.getInput('framework')),
+      disabledChecks: parseDisabledChecks(core.getInput('disable-checks')),
       log: (m) => core.info(m),
     });
   })().catch(async (e) => {
@@ -70,16 +70,6 @@ async function main(): Promise<void> {
       core.info(`PDF certificate written to ${written}`);
     } catch (e) {
       core.warning(`Could not write PDF certificate: ${(e as Error).message}`);
-    }
-  }
-  const executivePath = core.getInput('executive-report');
-  if (executivePath) {
-    try {
-      const written = await writeExecutiveReport(result, executivePath, { failOn, runBy: core.getInput('run-by') || process.env.GITHUB_ACTOR });
-      core.setOutput('executive-report', written);
-      core.info(`Executive report written to ${written}`);
-    } catch (e) {
-      core.warning(`Could not write executive report: ${(e as Error).message}`);
     }
   }
   await notify(result);

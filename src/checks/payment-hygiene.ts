@@ -93,7 +93,7 @@ export const checkPaymentHygiene: Check = async (ctx) => {
   const out: Finding[] = [];
   const add = (id: string, severity: Finding['severity'], title: string, detail: string, remediation: string) =>
     out.push({ id: `payment/${id}`, category: 'pci', severity, title, detail, remediation, location: ctx.targetUrl });
-  const list = (s: Set<string>) => [...s].slice(0, 3).join(', ') + (s.size > 3 ? ` (+${s.size - 3} more)` : '');
+  const list = (s: Set<string>) => [...s].join(', ');
 
   const plainPage = /^http:/i.test(route) && !isLoopback(route) && (sdks.size > 0 || paymentForm || cardFields.size > 0);
   if (plainPage || insecure.size) {

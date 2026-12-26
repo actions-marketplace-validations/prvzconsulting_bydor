@@ -57,12 +57,19 @@ export const MUTANTS: Mutant[] = [
   M('core', 'report-mask-skipped', 'src/reporter.ts', 'const result = maskResult(input);', 'const result = input;', ['reports', 'cli'], 'reports are written without masking'),
   M('core', 'axe-reports-nothing', 'src/checks/wcag.ts', 'return violationsToFindings(await describeElements(visit.page, violations, quote), ctx.targetUrl);', 'return violationsToFindings([], ctx.targetUrl);', ['bad-site'], 'accessibility violations are dropped'),
   M('core', 'crawl-leaves-site', 'src/crawler.ts', "u.origin !== origin ||", 'false ||', ['bad-site'], 'the crawler follows links to other sites'),
-  M('core', 'page-budget-ignored', 'src/scanner.ts', 'used < maxPages; url = frontier.next()', 'used < maxPages + 50; url = frontier.next()', ['bad-site'], 'maxPages is not honoured'),
+  M('fiori', 'unnamed-framework-silent', 'src/scanner.ts', 'for (const f of unnamed) {', 'for (const f of [] as Framework[]) {', ['framework-named'], 'no warning when the site uses a framework that was not named'),
+  M('fiori', 'switched-off-check-runs', 'src/scanner.ts', '!off.has(c.name) && ', '', ['framework-named'], 'a switched-off check still runs'),
+  M('core', 'page-budget-ignored', 'src/scanner.ts', 'used < maxPages && (url = frontier.next())', 'used < maxPages + 50 && (url = frontier.next())', ['bad-site'], 'maxPages is not honoured'),
   M('core', 'spec-endpoint-never-exposed', 'src/checks/api-qa.ts', 'const exposed = declared ||', 'const exposed = false &&', ['api-qa'], 'an unauthenticated documented endpoint is not reported'),
   M('core', 'hipaa-warns-nothing', 'src/checks/hipaa-hygiene.ts', 'if (!sensitiveRoute || salesforce) continue;', 'if (true) continue;', ['hipaa-phi'], 'PHI routes are never inspected'),
 
+  M('core', 'perf-alone-runs-everything', 'src/scanner.ts', "(c.name === 'performance' ? perf : !performanceOnly)", "(c.name === 'performance' ? perf : true)", ['performance'], 'asking for performance alone runs every check'),
+  M('core', 'perf-compression-inverted', 'src/checks/performance.ts', "!r.headers['content-encoding']", "r.headers['content-encoding']", ['performance'], 'compression is judged backwards'),
+  M('core', 'perf-repeat-limit', 'src/checks/performance.ts', 'repeats: 3,', 'repeats: 30,', ['performance'], 'repeated calls are not noticed'),
+  M('core', 'perf-images-never', 'src/checks/performance.ts', 'imageWastedBytes: 100 * 1024,', 'imageWastedBytes: 100 * 1024 * 1024,', ['performance'], 'oversized images are not noticed'),
+
   // ── Salesforce ──────────────────────────────────────────────────────────────────────────────────
-  M('salesforce', 'one-signal-is-enough', 'src/checks/salesforce-hygiene.ts', 'if (!forced && signals.size < 2) { visit.salesforce', 'if (!forced && signals.size < 1) { visit.salesforce', ['dormant-and-forced'], 'detection is loosened to a single signal'),
+  M('salesforce', 'one-signal-is-enough', 'src/scanner.ts', '(await detectSalesforce(visit)).size >= 2', '(await detectSalesforce(visit)).size >= 1', ['dormant-and-forced'], 'one weak signal is enough to warn that Salesforce was not named'),
   M('salesforce', 'signed-in-treated-as-guest', 'src/checks/salesforce-hygiene.ts', 'if (!ctx.authenticated) {', 'if (true) {', ['signed-in'], 'guest-only checks run on signed-in scans'),
   M('salesforce', 'signed-in-pii-flagged', 'src/checks/salesforce-hygiene.ts', 'anonymous: !ctx.authenticated, path: pathOf(r.url) }', 'anonymous: true, path: pathOf(r.url) }', ['signed-in'], 'secret detection ignores sign-in state'),
   M('salesforce', 'catch-all-shell-is-registration', 'src/checks/salesforce-hygiene.ts', 'if (!alike) registration', 'if (true) registration', ['self-registration'], 'a catch-all shell counts as self-registration'),
@@ -104,7 +111,7 @@ export const MUTANTS: Mutant[] = [
   M('ai', 'pending-wait-skipped', 'src/checks/ai-hygiene.ts', 'while (pending() > 0 && Date.now() - started < timeoutMs)', 'while (false)', ['late-answer'], 'a late AI answer is not waited for'),
   M('core', 'session-state-timeout-fatal', 'src/scanner.ts', 'withTimeout(context.storageState(), timeoutMs).catch(() => undefined)', 'withTimeout(context.storageState(), timeoutMs)', ['session-state'], 'a slow session-state read at the end throws away a finished scan'),
   M('ai', 'unsettled-never-reported', 'src/checks/ai-hygiene.ts', 'visits.filter((v) => v.ai && !v.ai.settled)', 'visits.filter(() => false)', ['stalled'], 'an AI request that never answered passes quietly'),
-  M('ai', 'always-detected', 'src/checks/ai-hygiene.ts', 'if (!forced && !signals.size) {', 'if (false) {', ['dormant-and-forced'], 'every page is treated as using AI'),
+  M('ai', 'always-detected', 'src/scanner.ts', '(await detectAi(visit)).signals.size > 0', 'true', ['dormant-and-forced'], 'every page is treated as using AI'),
   M('ai', 'groq-rule-broken', 'src/checks/secrets.ts', 'gsk_[A-Za-z0-9]{52}', 'gsk_[A-Za-z0-9]{53}', ['provider-key-rules'], 'Groq keys are no longer found'),
   M('ai', 'huggingface-rule-broken', 'src/checks/secrets.ts', 'hf_[A-Za-z0-9]{34}', 'hf_[A-Za-z0-9]{35}', ['provider-key-rules'], 'Hugging Face tokens are no longer found'),
 

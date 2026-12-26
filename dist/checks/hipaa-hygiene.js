@@ -84,7 +84,7 @@ const checkHipaaHygiene = async (ctx) => {
     }
     const out = [];
     const add = (id, severity, title, detail, remediation) => out.push({ id: `hipaa/${id}`, category: 'hipaa', severity, title, detail, remediation, location: ctx.targetUrl });
-    const list = (s) => [...s].slice(0, 4).join('; ') + (s.size > 4 ? ` (+${s.size - 4} more)` : '');
+    const list = (s) => [...s].join('; ');
     if (leaks.size) {
         add('phi-in-url-or-console', 'critical', 'Patient or clinical identifiers exposed in URLs or the console', `${list(leaks)}.`, 'Send identifiers in request bodies over HTTPS, use opaque IDs in URLs, and remove console logging of patient data.');
     }

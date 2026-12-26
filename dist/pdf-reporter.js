@@ -36,7 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.gitInfo = gitInfo;
 exports.generateCertificateHtml = generateCertificateHtml;
 exports.writePdfCertificate = writePdfCertificate;
-/** Renders the executive report, with a sign-off certificate as page one, to an A4 PDF. */
+/** Renders the report, with a sign-off certificate as page one, to an A4 PDF. */
 const fs = __importStar(require("node:fs"));
 const path = __importStar(require("node:path"));
 const playwright_1 = require("playwright");
@@ -59,17 +59,17 @@ function gitInfo(env = process.env) {
     branch ||= env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || undefined;
     return { sha, branch };
 }
-function generateCertificateHtml(result, failOn, git = gitInfo()) {
-    return (0, html_reporter_1.generateHtmlReport)(result, result.targetUrl, failOn, { certificate: git });
+function generateCertificateHtml(result, failOn, git = gitInfo(), choice = {}) {
+    return (0, html_reporter_1.generateHtmlReport)(result, result.targetUrl, failOn, { ...choice, certificate: git });
 }
-async function writePdfCertificate(result, failOn, file, git) {
+async function writePdfCertificate(result, failOn, file, git, choice) {
     const target = path.resolve(file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const browser = await playwright_1.chromium.launch({ headless: true });
     try {
         // The report is static, so scripts stay off.
         const page = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
-        await page.setContent(generateCertificateHtml(result, failOn, git), { waitUntil: 'load' });
+        await page.setContent(generateCertificateHtml(result, failOn, git, choice), { waitUntil: 'load' });
         await page.pdf({ path: target, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
     }
     finally {

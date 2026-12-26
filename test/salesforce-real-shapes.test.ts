@@ -11,7 +11,9 @@ import { chromium } from 'playwright';
 import { idChecksum, normalizeKeys, prepareSalesforce, recordObjects, waitQuiet } from '../src/checks/salesforce-hygiene';
 import { runScan } from '../src/scanner';
 import type { Visit } from '../src/types';
-import { html, noCheckErrors, ofCategory, scanRoutes, serve, type Handler } from './helpers';
+import { html, noCheckErrors, ofCategory, scanRoutes as scanAs, serve, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['salesforce', 'wcag'], ...opts });
 
 const id18 = (id15: string) => id15 + idChecksum(id15);
 const ROW_IDS = ['a015000000AbCdE', 'a015000000AbCdF', 'a015000000AbCdG'].map(id18);
@@ -85,7 +87,7 @@ for (const [name, routes, path] of [['LWR', lwrReal(), '/BydorLWR/'], ['Aura', a
     if (name === 'LWR') assert.match(sf.find((f) => f.id === 'salesforce/apex-controller-exposure')?.detail ?? '', /BydorProbe\.boom; BydorProbe\.getRows/);
     assert.ok(!sf.some((f) => f.id === 'salesforce/not-settled'));
     // The late-rendered shadow-DOM image was seen, so the scanner waited for the Apex call and the DOM before running axe.
-    assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.location}`)), 'axe saw the late-rendered component');
+    assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.remediation} ${f.location}`)), 'axe saw the late-rendered component');
     // Real default cookies: script-readable by design, so Info, never a warning.
     const cookieFlags = result.findings.filter((f) => f.id === 'headers/cookie-flags');
     assert.ok(cookieFlags.length >= 2 && cookieFlags.every((f) => f.severity === 'info'), JSON.stringify(cookieFlags.map((f) => [f.title, f.severity])));
@@ -160,7 +162,7 @@ const APP = '<main id="m"><script>fetch("/slow").then(() => { document.getElemen
 
 test('LWR settle: waits for an in-flight request and the render it triggers, ignoring a beacon that never ends', async () => {
   await livePage({ '/': `<!doctype html><html lang="en"><body>${APP}<script>fetch("/webruntime/log/metrics", { method: "POST", body: "x" }); </script></body></html>`, }, async (visit) => {
-    await prepareSalesforce(visit, 'salesforce', 6_000);
+    await prepareSalesforce(visit, true, 6_000);
     assert.equal(visit.salesforce?.settled, true);
     assert.equal(await visit.page.evaluate('document.querySelector("#m p") ? document.querySelector("#m p").textContent : null'), 'rendered', 'the render that follows the slow call happened before checks would run');
   });
@@ -183,13 +185,13 @@ test('waitQuiet: true once idle, false if something real stays in flight, and bo
 test('spinners seen on a real Aura site: body.loading and .auraLoadingBox are awaited', async () => {
   const boot = '<!doctype html><html lang="en"><body class="loading"><main>app</main><script>setTimeout(() => { document.body.className = ""; }, 800);</script></body></html>';
   await livePage({ '/': boot }, async (visit) => {
-    await prepareSalesforce(visit, 'salesforce', 6_000);
+    await prepareSalesforce(visit, true, 6_000);
     assert.equal(visit.salesforce?.settled, true);
     assert.ok(visit.salesforce!.waitedMs >= 700, `waited ${visit.salesforce!.waitedMs}ms`);
   });
   const box = '<!doctype html><html lang="en"><body><div class="auraMsgBox auraLoadingBox" style="width:10px;height:10px;display:block"></div><script>setTimeout(() => document.querySelector(".auraLoadingBox").remove(), 800);</script></body></html>';
   await livePage({ '/': box }, async (visit) => {
-    await prepareSalesforce(visit, 'salesforce', 6_000);
+    await prepareSalesforce(visit, true, 6_000);
     assert.equal(visit.salesforce?.settled, true);
     assert.ok(visit.salesforce!.waitedMs >= 700, `waited ${visit.salesforce!.waitedMs}ms`);
   });

@@ -18,7 +18,7 @@ test('a real label mismatch is still reported, a symbol-only one is not', async 
     const run = async (button: string) => {
       await page.setContent(`<!doctype html><html lang="en"><head><title>t</title></head><body><main>${button}</main></body></html>`);
       const out = await checkWcag({ targetUrl: 'https://x.test/', visits: [{ name: 'desktop', page }] } as never);
-      return out.some((f) => f.detail.includes('label-content-name-mismatch'));
+      return out.some((f) => f.remediation.includes('label-content-name-mismatch'));
     };
     assert.equal(await run('<button aria-label="Upvote Joystick (1 votes)">▲ 1</button>'), false);
     assert.equal(await run('<button aria-label="Send message">Submit order</button>'), true);
@@ -32,7 +32,7 @@ test('evidence names the element by what is on screen, and quotes nothing on a s
     await page.setContent('<!doctype html><html lang="en"><head><title>t</title></head><body><header><a href="/" class="mr-1" aria-label="Shop home">ACME since 2026</a></header><main>x</main></body></html>');
     await page.evaluate('window.__name = (f) => f'); // the scanner defines this in every page it opens
     const detail = async (extra: object) => (await checkWcag({ targetUrl: 'https://x.test/', visits: [{ name: 'desktop', page }], ...extra } as never)).find((f) => f.id === 'a11y/wcag-violation')!.detail;
-    assert.match(await detail({}), /^WCAG 2\.5\.3, rule `label-content-name-mismatch`.*\n• Header link shows “ACME since 2026” but is named “Shop home”\. Fix: Remove aria-label="Shop home".*$/s);
+    assert.equal(await detail({}), 'Header link shows “ACME since 2026” but is named “Shop home”');
     assert.doesNotMatch(await detail({ authenticated: true }), /ACME|Shop home/);
   } finally { await browser.close(); }
 });

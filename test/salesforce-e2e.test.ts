@@ -12,7 +12,10 @@ import { generateHtmlReport } from '../src/html-reporter';
 import { renderMarkdown } from '../src/reporter';
 import { buildJsonPayload } from '../src/webhook-reporter';
 import type { Visit } from '../src/types';
-import { fakeContext, html, ids, noCheckErrors, ofCategory, request, scanRoutes, serve, type Handler } from './helpers';
+import { fakeContext, html, ids, noCheckErrors, ofCategory, request, scanRoutes as scanAs, serve, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['salesforce', 'wcag'], ...opts });
+
 
 const SECRET_ID15 = '003xx000004TmiQ';
 const SECRET_ID = SECRET_ID15 + idChecksum(SECRET_ID15);
@@ -124,7 +127,7 @@ test('aura site: every passive finding fires, the spinner is awaited, and Bydor 
   assert.equal(byId('salesforce/not-settled').length, 0, 'the spinner cleared');
   assert.equal(byId('salesforce/session-cache-hygiene').length, 0, 'guest scan: public pages may be cached');
   // The spinner cleared at ~1.2s, then an <img> without alt was added inside a shadow root. axe saw it, so it waited and pierced shadow DOM.
-  assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.location}`)), 'axe reached the shadow-DOM image after the spinner');
+  assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.remediation} ${f.location}`)), 'axe reached the shadow-DOM image after the spinner');
   // CORS discovery now covers the Aura endpoint.
   assert.ok(ids(result.findings, 'cors').some((x) => x.startsWith('cors/wildcard-credentials')), ids(result.findings, 'cors').join());
   // Every POST on the wire came from the page's own script; none came from Bydor.
@@ -218,7 +221,7 @@ test('lwr site: weak CSP is a warning, record payload and Apex import are found,
   const payload = sf.find((f) => f.id === 'salesforce/guest-record-payload')!;
   assert.match(payload.detail, /returned 1 record \(Contact\)/, 'UI API { value, displayValue } fields are unwrapped');
   assert.match(payload.detail, /Email/);
-  assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.location}`)), 'axe pierces the open shadow root of the LWC element');
+  assert.ok(ofCategory(result, 'a11y').some((f) => /image-alt/.test(`${f.title} ${f.detail} ${f.remediation} ${f.location}`)), 'axe pierces the open shadow root of the LWC element');
   const text = JSON.stringify(result.findings);
   for (const secret of [SECRET_ID, SECRET_EMAIL, SECRET_PHONE]) assert.ok(!text.includes(secret), secret);
 });
@@ -236,7 +239,7 @@ const nextShop: Record<string, Handler> = {
 };
 
 test('dormant: a Next.js-style /s/ route is not mistaken for a community, and no Salesforce path is requested', async () => {
-  const { result, fixture } = await scanRoutes(nextShop, '/s/pricing');
+  const { result, fixture } = await scanRoutes(nextShop, '/s/pricing', { framework: 'web' });
   assert.deepEqual(ofCategory(result, 'salesforce'), []);
   assert.ok(!fixture.hits.some((h) => /SelfRegister|aura|webruntime|shepherd/i.test(h.url)), fixture.hits.map((h) => h.url).join());
   assert.ok(fixture.hits.every((h) => h.method === 'GET'));
@@ -244,7 +247,7 @@ test('dormant: a Next.js-style /s/ route is not mistaken for a community, and no
 
 test('dormant: a UI5 page triggers Fiori and not Salesforce', async () => {
   const routes: Record<string, Handler> = { '/': (_q, res) => html(res, '<!doctype html><html lang="en"><head><title>Orders</title><script>window.sap = { ui: { version: "1.120.0" } };</script></head><body><main><h1>Orders</h1></main></body></html>') };
-  const { result } = await scanRoutes(routes, '/');
+  const { result } = await scanRoutes(routes, '/', { framework: 'fiori' });
   assert.deepEqual(ofCategory(result, 'salesforce'), []);
   assert.ok(ofCategory(result, 'fiori').length > 0);
 });
@@ -275,7 +278,7 @@ const SPIN = (cls: string, ms: number | null) => `<div id="sp" class="${cls}" st
 test('prepareSalesforce: waits for every kind of spinner, then reports settled', async () => {
   for (const cls of ['slds-spinner_container', 'siteforceLoadingBalls', 'slds-spinner', 'forceLoadingSpinner']) {
     await onPage(SPIN(cls, 700), async (_p, visit) => {
-      await prepareSalesforce(visit, 'salesforce', 5_000);
+      await prepareSalesforce(visit, true, 5_000);
       assert.equal(visit.salesforce?.settled, true, cls);
       assert.ok(visit.salesforce!.waitedMs >= 600 && visit.salesforce!.waitedMs < 4_000, `${cls}: ${visit.salesforce!.waitedMs}ms`);
     });
@@ -286,7 +289,7 @@ test('prepareSalesforce: a spinner inside a shadow root (lightning-spinner) is a
   const body = `<div id="h"></div><script>const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<lightning-spinner style="display:block;width:10px;height:10px"></lightning-spinner>';
     window.__sr = r; setTimeout(() => { r.innerHTML = ''; }, 1500);</script>`;
   await onPage(body, async (page, visit) => {
-    await prepareSalesforce(visit, 'salesforce', 5_000);
+    await prepareSalesforce(visit, true, 5_000);
     assert.equal(visit.salesforce?.settled, true);
     assert.equal(await page.evaluate('window.__sr.innerHTML'), '', 'the shadow-root spinner was gone by the time the settle returned');
   });
@@ -295,7 +298,7 @@ test('prepareSalesforce: a spinner inside a shadow root (lightning-spinner) is a
 test('prepareSalesforce: a spinner that never clears gives up at the limit and says so', async () => {
   await onPage(SPIN('slds-spinner_container', null), async (_p, visit) => {
     const t = Date.now();
-    await prepareSalesforce(visit, 'salesforce', 800);
+    await prepareSalesforce(visit, true, 800);
     assert.equal(visit.salesforce?.settled, false);
     assert.ok(Date.now() - t < 5_000, 'bounded');
   });
@@ -304,7 +307,7 @@ test('prepareSalesforce: a spinner that never clears gives up at the limit and s
 
 test('prepareSalesforce: hidden spinners (slds-hide, display:none) do not hold the scan up', async () => {
   await onPage('<div class="slds-spinner_container slds-hide" style="display:none"></div><lightning-spinner style="visibility:hidden"></lightning-spinner>', async (_p, visit) => {
-    await prepareSalesforce(visit, 'salesforce', 5_000);
+    await prepareSalesforce(visit, true, 5_000);
     assert.equal(visit.salesforce?.settled, true);
     assert.ok(visit.salesforce!.waitedMs < 1_500);
   });
@@ -312,7 +315,7 @@ test('prepareSalesforce: hidden spinners (slds-hide, display:none) do not hold t
 
 test('prepareSalesforce: not forced and no signals means not detected, with no waiting', async () => {
   await onPage('<h1>Plain</h1>', async (_p, visit) => {
-    await prepareSalesforce(visit, 'auto', 5_000);
+    await prepareSalesforce(visit, false, 5_000);
     assert.deepEqual(visit.salesforce, { detected: false, prefix: '', settled: true, waitedMs: 0 });
   });
 });
@@ -321,18 +324,18 @@ test('prepareSalesforce: Aura traffic plus the $A global is two signals; traffic
   const aura = { url: 'http://x.test/s/sfsites/aura', method: 'POST', resourceType: 'xhr', isTarget: false, responded: true };
   await onPage('<script>window.$A = {};</script>', async (_p, visit) => {
     visit.requests = [aura];
-    await prepareSalesforce(visit, 'auto', 3_000);
+    await prepareSalesforce(visit, false, 3_000);
     assert.equal(visit.salesforce?.detected, true);
     assert.equal(visit.salesforce?.surface, 'aura');
   });
   await onPage('<h1>Plain</h1>', async (_p, visit) => {
     visit.requests = [aura];
-    await prepareSalesforce(visit, 'auto', 3_000);
+    await prepareSalesforce(visit, false, 3_000);
     assert.equal(visit.salesforce?.detected, false, 'one signal is not enough');
   });
   await onPage('<script>window.LWR = {};</script>', async (_p, visit) => {
     visit.requests = [{ ...aura, url: 'http://x.test/webruntime/a.js', method: 'GET', resourceType: 'script' }];
-    await prepareSalesforce(visit, 'auto', 3_000);
+    await prepareSalesforce(visit, false, 3_000);
     assert.equal(visit.salesforce?.surface, 'lwr');
   });
 });

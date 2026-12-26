@@ -1,3 +1,5 @@
+import { generateHtmlReport } from '../src/html-reporter';
+import { renderReportMarkdown } from '../src/report';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -39,6 +41,7 @@ function loginSite() {
     }
     if (req.url === '/login') return html('<form style="display:none"><input type="email" name="email"><input type="password" name="signup"></form><form method="post" action="/login"><input name="username_hp" style="display:none"><input type="email" name="email"><input type="password" name="password"><button>Sign in</button></form>');
     if (!req.headers.cookie?.includes(`session=${SESSION}`)) { res.writeHead(302, { location: '/login' }); return res.end(); }
+    if (req.url === '/admin') { res.writeHead(403); return res.end('no'); }
     if (req.url === '/dashboard') return html(`<a href="/settings">s</a><script>console.log("password: ${PASSWORD}", document.cookie)</script>`);
     if (req.url === '/settings') return html(`<h1>Settings</h1><script>console.error("sync failed for ${SESSION}")</script>`);
     res.writeHead(404); res.end();
@@ -102,6 +105,14 @@ test('storageState grants access; an expired one fails instead of passing', asyn
     const result = await scanWith(SESSION);
     assert.ok(!JSON.stringify(result).includes(SESSION));
     assert.ok(!result.findings.some((f) => f.id === 'layout/main-status'));
+    assert.equal(result.signedIn, true);
+
+    const refused = await runScan({ targetUrl: `${site.base}/admin`, extraHeaders: {}, config, auth: write(SESSION) });
+    assert.equal(refused.findings.find((f) => f.id === 'layout/access-refused')?.severity, 'warning');
+    assert.ok(!refused.findings.some((f) => f.severity === 'critical' && f.id === 'layout/main-status'));
+    assert.match(renderReportMarkdown(refused, 'critical'), /Scanned signed in\./);
+    assert.ok(generateHtmlReport(refused, refused.targetUrl, 'critical').includes('Scanned signed in'));
+    assert.ok(!generateHtmlReport(passing, passing.targetUrl, 'critical').includes('Scanned signed in'));
     await assert.rejects(scanWith('expired-session-value'), /not accepted/);
   } finally {
     site.close();

@@ -9,6 +9,8 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
+import { checkPerformance } from '../../src/checks/performance';
 import * as http from 'node:http';
 import type { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -34,7 +36,10 @@ import { refreshedSessionSecrets, runScan } from '../../src/scanner';
 import type { ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
 import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
-import { config, FAST, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario } from './lib';
+import { config, FAST, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario, suiteFrameworks } from './lib';
+
+// HIPAA is left out: named, it judges every page. The scenarios about it name it themselves.
+suiteFrameworks('web', 'pci', 'gdpr', 'wcag');
 
 /** Everything a user could see. `raw: false` leaves out the unmasked finding objects, to test that the reporters mask on their own. */
 const everything = (r: ScanResult, raw = true) => (raw ? JSON.stringify(r.findings) : '') + renderMarkdown(r, 'critical') + generateHtmlReport(r, r.targetUrl, 'critical') + generateCertificateHtml(r, 'critical', {}) + JSON.stringify(buildJsonPayload(r, 'critical')) + JSON.stringify(buildSlackPayload(r, 'critical')) + JSON.stringify(buildTeamsPayload(r, 'critical'));
@@ -81,12 +86,18 @@ const scenarios: Scenario[] = [
       // API hygiene seen in traffic
       r.has(result, 'api/cache-or-nosniff', 'warning');
       // layout / runtime, both viewports
-      r.has(result, 'layout/overflow-desktop', 'warning'); r.has(result, 'layout/overflow-mobile', 'warning');
+      const overflow = r.has(result, 'layout/overflow-desktop', 'warning');
+      if (!r.fast) {
+        r.match('the overflow is reported once, for both viewports', overflow?.title ?? '', /on desktop and mobile$/, ['layout/overflow-mobile']);
+        r.match('and says where each was measured', overflow?.location ?? '', /desktop 1440x900[\s\S]*mobile 390x844/);
+        r.lacks(result, 'layout/overflow-mobile', '(folded into the desktop finding)');
+      }
       // The fixture breaks the same way at both sizes, so these are one finding each, naming both.
       for (const [name, severity] of [['obscured', 'warning'], ['broken-images', 'warning'], ['http-5xx', 'critical'], ['console-errors', 'warning']] as const) {
         const hit = r.has(result, `layout/${name}-desktop`, severity);
-        if (!result.findings.some((f) => f.id === 'layout/overflow-mobile')) continue; // --fast scans the desktop viewport only
-        r.match(`${name} is reported once for both viewports`, hit?.title ?? '', /desktop 1440x900 and mobile 390x844$/);
+        if (r.fast) continue; // --fast scans the desktop viewport only
+        r.match(`${name} is reported once for both viewports`, hit?.title ?? '', /on desktop and mobile$/);
+        r.match(name + ' says where each was measured', hit?.location ?? '', /desktop 1440x900[\s\S]*mobile 390x844/);
         r.lacks(result, `layout/${name}-mobile`, '(folded into the desktop finding)');
       }
       r.has(result, 'layout/broken-link', 'warning', '(a linked page returned 404 while crawling)');
@@ -96,7 +107,7 @@ const scenarios: Scenario[] = [
         r.check(`axe reports ${rule}`, wcag.some((f) => re.test(f.title)), wcag.map((f) => f.title).join(' | '), ['a11y/wcag-violation']);
       }
       r.check('missing alt text is critical', wcag.some((f) => f.severity === 'critical' && /alternative text/i.test(f.title)), 'no critical alt-text finding');
-      r.has(result, 'a11y/wcag-summary', 'info');
+      r.has(result, 'a11y/wcag-violation', 'info');
       // crawl
       r.check('the crawl followed same-origin links (pages scanned)', result.pages.length >= 2, `pages: ${result.pages.length}`, ['feature:crawl']);
       // read-only + redaction
@@ -160,7 +171,7 @@ const scenarios: Scenario[] = [
         const site = await serveRoutes(routes(bad));
         port = Number(new URL(site.origin).port);
         try {
-          return await runScan({ targetUrl: `http://shop.test:${port}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: FAST, blockPrivateNetworks: true, networkGuard: fake });
+          return await runScan({ targetUrl: `http://shop.test:${port}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: FAST, blockPrivateNetworks: true, networkGuard: fake, frameworks: ['gdpr'] });
         } finally { await site.close(); }
       };
       const result = await scanSite(true);
@@ -281,9 +292,9 @@ const scenarios: Scenario[] = [
       }, '/checkout')).result;
       r.has(hosted, 'payment/ok', 'pass', 'for hosted fields');
       r.lacks(hosted, 'payment/raw-card-input');
-      const off = (await scanRoutes(raw, '/checkout', { compliance: { auto: false, modules: ['gdpr'] } })).result;
+      const off = (await scanRoutes(raw, '/checkout', { framework: ['gdpr'] })).result;
       r.check('--compliance gdpr alone skips the PCI module', !off.findings.some((x) => x.category === 'pci' || x.id.startsWith('payment/')), 'payment finding present', ['feature:compliance-flag']);
-      const forced = (await scanRoutes(raw, '/checkout', { compliance: { auto: false, modules: ['pci'] } })).result;
+      const forced = (await scanRoutes(raw, '/checkout', { framework: ['pci'] })).result;
       r.has(forced, 'payment/raw-card-input', 'critical', 'when --compliance pci');
     },
   },
@@ -296,7 +307,7 @@ const scenarios: Scenario[] = [
       const { result } = await scanRoutes({
         '/patient/portal': (_q, res) => html(res, page),
         '/api/visit': (_q, res) => json(res, { ok: true }),
-      }, '/patient/portal?ref=123-45-6789&mrn=987654', { log: (m) => logs.push(m) });
+      }, '/patient/portal?ref=123-45-6789&mrn=987654', { framework: ['hipaa', 'wcag'], log: (m) => logs.push(m) });
       const phi = r.has(result, 'hipaa/phi-in-url-or-console', 'critical');
       r.has(result, 'hipaa/cacheable-portal-page', 'warning');
       r.match('the SSN is masked', phi?.detail ?? '', /ssn=\[REDACTED-PHI\]/i);
@@ -378,7 +389,7 @@ const scenarios: Scenario[] = [
         r.check('the page behind the login was scanned', signedIn.pages.some((p) => /dashboard/.test(p)), signedIn.pages.join(), ['feature:auth-login']);
         r.excludes('the password is never reported', everything(signedIn) + JSON.stringify(signedIn.pages), PASSWORD, ['feature:redaction']);
         r.excludes('the session value is never reported', everything(signedIn), SESSION);
-        r.lacks(signedIn, 'gdpr/ok', '(GDPR is skipped for signed-in scans)');
+        r.has(signedIn, 'gdpr/ok', 'pass', '(named, so it runs on signed-in scans too)');
 
         const bad = await scan(`${fx.origin}/dashboard`, { auth: { login: { url: `${fx.origin}/login`, username: 'qa@example.invalid', password: 'wrong-password-xyz' } } }).then(() => 'scanned', (e: Error) => e.message);
         r.check('a wrong password fails the scan without quoting it', bad !== 'scanned' && !String(bad).includes('wrong-password-xyz'), String(bad), ['feature:auth-login-error']);
@@ -445,6 +456,75 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'signed-in-refusal',
+    describe: 'signed in, a 403 is a warning that says access was refused; a 401 still fails, as does a 403 when signed out',
+    async run(r) {
+      const at = (status: number, authenticated: boolean) => {
+        const ctx = fakeContext('https://app.example/admin', { consoleErrors: [], pageErrors: [] }, { evaluate: () => ({ overflow: { scrollWidth: 0, clientWidth: 0, offenders: [] }, obscured: [], brokenImages: [] }) });
+        ctx.authenticated = authenticated;
+        for (const v of ctx.visits) { v.mainStatus = status; v.isEntry = true; }
+        return checkLayout(ctx);
+      };
+      r.has(await at(403, true), 'layout/access-refused', 'warning');
+      r.has(await at(401, true), 'layout/main-status', 'critical');
+      r.has(await at(403, false), 'layout/main-status', 'critical');
+    },
+  },
+  {
+    name: 'folded-content',
+    describe: 'links inside a closed section are not reported as covered; a link that really is covered still is',
+    async run(r) {
+      const doc = (body: string) => ({ '/': ((_q, res) => html(res, `<!doctype html><html lang="en"><head><title>x</title></head><body><main><h1>x</h1>${body}</main></body></html>`)) as Handler });
+      const folded = (await scanRoutes(doc('<details><summary>More</summary><ul><li><a href="/a">First item</a></li><li><a href="/b">Second item</a></li></ul></details><section style="height:600px;background:#eee"><h2>Questions</h2><p style="font-size:40px">Text below the closed section</p></section>'), '/')).result;
+      r.lacks(folded, 'layout/obscured-desktop', 'for links nobody can see');
+      const covered = (await scanRoutes(doc('<a href="/a">Buy now</a><div style="position:fixed;inset:0;background:#fff">Overlay</div>'), '/')).result;
+      r.has(covered, 'layout/obscured-desktop', 'warning');
+      const popup = (await scanRoutes(doc('<a href="/a">Buy now</a><div style="position:fixed;inset:0;background:#0008"><div role="dialog" aria-modal="true" style="position:absolute;inset:20px;background:#fff"><button>Close</button></div></div>'), '/')).result;
+      r.lacks(popup, 'layout/obscured-desktop', 'for the page behind an open pop-up window');
+      const skip = (await scanRoutes(doc('<a href="#c" style="position:absolute;top:0;left:0;clip:rect(1px,1px,1px,1px)">Skip to Main</a><div style="position:absolute;top:0;left:0;width:300px;height:100px;background:#eee">Banner</div>'), '/')).result;
+      r.lacks(skip, 'layout/obscured-desktop', 'for a link hidden until it gets the keyboard');
+    },
+  },
+  {
+    name: 'performance',
+    describe: 'named alone, performance runs no other check and reports each planted delivery fault; with web, both run',
+    async run(r) {
+      // A stored (uncompressed) 600x400 PNG, shown at 60x40.
+      const png = () => {
+        const chunk = (type: string, data: Buffer) => { const out = Buffer.alloc(data.length + 12); out.writeUInt32BE(data.length, 0); out.write(type, 4); data.copy(out, 8); out.writeUInt32BE(zlib.crc32(out.subarray(4, data.length + 8)), data.length + 8); return out; };
+        const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(600, 0); ihdr.writeUInt32BE(400, 4); ihdr[8] = 8; ihdr[9] = 2;
+        return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.alloc((600 * 3 + 1) * 400), { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
+      };
+      const send = (type: string, body: string | Buffer, headers: Record<string, string> = {}): Handler => (_q, res) => { res.writeHead(200, { 'content-type': type, ...headers }); res.end(body); };
+      const routes = {
+        '/': send('text/html', '<!doctype html><html lang="en"><head><title>p</title></head><body><main><img src="/hero.png" width="60" height="40" alt="h"></main><script src="/assets/index-C3z3r5X9.js"></script><script>for (let i = 0; i < 3; i++) fetch("/api/me")</script></body></html>'),
+        '/assets/index-C3z3r5X9.js': send('application/javascript', '// filler line\n'.repeat(45_000)),
+        '/hero.png': send('image/png', png()),
+        '/api/me': send('application/json', '{}', { 'cache-control': 'no-store' }),
+      };
+      const alone = (await scanRoutes(routes, '/', { framework: ['performance'] })).result;
+      for (const id of ['perf/compression', 'perf/caching', 'perf/images', 'perf/scripts', 'perf/repeated-calls']) r.has(alone, id, 'info');
+      r.lacks(alone, 'perf/dev-build', 'on your own computer');
+      r.has(alone, 'scan/performance-only', 'info');
+      r.check('nothing but performance ran', alone.findings.every((f) => f.category === 'performance') && alone.performanceOnly === true, alone.findings.map((f) => f.id).join(), ['feature:performance-only']);
+      for (const [name, text] of [['HTML', generateHtmlReport(alone, alone.targetUrl, 'critical')], ['certificate', generateCertificateHtml(alone, 'critical', {})], ['Markdown', renderMarkdown(alone, 'critical')]]) r.match(`the ${name} report says what was checked`, text, /Performance checks run: compression/);
+      const sheet = generateCertificateHtml(alone, 'critical', {});
+      r.check('its certificate is titled Performance Check and says security was not checked', /<h1>Performance Check<\/h1>/.test(sheet) && /Security not checked/.test(sheet) && !/Sign-Off Certificate/.test(sheet), 'wrong heading', ['feature:performance-only']);
+      r.check('a full scan keeps the sign-off certificate', /Sign-Off Certificate/.test(generateCertificateHtml({ ...alone, performanceOnly: false }, 'critical', {})), 'heading changed', ['feature:performance-only']);
+      r.match('the report does not call it ready to release', generateHtmlReport(alone, alone.targetUrl, 'critical'), /Only performance was checked/);
+      const both = (await scanRoutes(routes, '/', { framework: ['web', 'perf-compression'] })).result;
+      r.has(both, 'perf/compression', 'info'); r.has(both, 'headers/csp-missing', 'warning'); r.lacks(both, 'perf/images', 'when it was not named');
+      const ctx = fakeContext('https://app.example/', { requests: [{ url: 'https://app.example/@vite/client' }] as never }, { framework: 'perf-dev-build' });
+      r.has(await checkPerformance(ctx), 'perf/dev-build', 'info');
+      r.has(await checkPerformance(fakeContext('https://app.example/', {}, { framework: 'perf-dev-build' })), 'perf/ok', 'pass');
+      const fx = await serveRoutes(routes);
+      try {
+        const cli = await runCli(['perf', 'compression', `${fx.origin}/`, '--fast']);
+        r.check('the CLI shortcut runs the one check', cli.code === 0 && /perf\/compression/.test(cli.stdout) && !/headers\//.test(cli.stdout), `exit ${cli.code}: ${cli.stderr.slice(0, 200)}`, ['feature:performance-only']);
+      } finally { await fx.close(); }
+    },
+  },
+  {
     name: 'failure-modes',
     describe: 'a page that cannot be read says so (info or warning) instead of passing, and a clean patient portal passes',
     async run(r) {
@@ -471,7 +551,7 @@ const scenarios: Scenario[] = [
     async run(r) {
       const fx = await serveRoutes(badSite());
       try {
-        const report = await runScanApi({ targetUrl: `${fx.origin}/`, maxPages: 2, fast: true });
+        const report = await runScanApi({ framework: 'web', targetUrl: `${fx.origin}/`, maxPages: 2, fast: true });
         r.equal('schema version', report.schemaVersion, 1, ['feature:scan-report']);
         r.equal('a site with critical findings has the verdict "fail"', report.verdict, 'fail');
         r.check('counts add up to the findings', Object.values(report.counts).reduce((a, b) => a + b, 0) === report.findings.length, JSON.stringify(report.counts));
@@ -486,23 +566,23 @@ const scenarios: Scenario[] = [
 
       const ok = await serveRoutes(cleanSite());
       try {
-        const clean = await runScanApi({ targetUrl: `${ok.origin}/`, fast: true });
+        const clean = await runScanApi({ framework: 'web', targetUrl: `${ok.origin}/`, fast: true });
         r.check('a clean site is "pass" or "attention", never "fail"', clean.verdict !== 'fail', `${clean.verdict}: ${clean.findings.filter((f) => f.severity === 'critical').map((f) => f.id)}`);
         const dir = tempDir('report-json');
         try {
           const file = path.join(dir, 'report.json');
-          const cli = await runCli([`${ok.origin}/`, '--fail-on', 'none', '--fast', '--compliance', 'none', '--report-json', file]);
+          const cli = await runCli([`${ok.origin}/`, '--fail-on', 'none', '--fast', '--framework', 'web', '--report-json', file]);
           const fromCli = JSON.parse(fs.readFileSync(file, 'utf8'));
           r.check('the CLI writes the same report with --report-json (and accepts --fast)', cli.code === 0 && fromCli.schemaVersion === 1 && fromCli.findings.every((f: { howToFix: string[] }) => f.howToFix.length), `exit ${cli.code}: ${cli.stderr.slice(0, 200)}`, ['feature:cli-report-json']);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
         r.check('and still has guidance on its passing findings', clean.findings.every((f) => f.howToFix.length && f.fixSnippet.code), 'a passing finding had no guidance');
       } finally { await ok.close(); }
 
-      await runScanApi({ targetUrl: 'http://127.0.0.1:9/', blockPrivateNetworks: true }).then(
+      await runScanApi({ framework: 'web', targetUrl: 'http://127.0.0.1:9/', blockPrivateNetworks: true }).then(
         () => r.check('blockPrivateNetworks refuses a loopback target', false, 'the scan ran'),
         (e) => r.match('blockPrivateNetworks refuses a loopback target', String((e as Error).message), /Refusing to scan 127\.0\.0\.1: it resolves to a private/, ['feature:ssrf-guard']),
       );
-      await runScanApi({ targetUrl: 'http://169.254.169.254/latest/meta-data/', blockPrivateNetworks: true }).then(
+      await runScanApi({ framework: 'web', targetUrl: 'http://169.254.169.254/latest/meta-data/', blockPrivateNetworks: true }).then(
         () => r.check('and the cloud metadata address', false, 'the scan ran'),
         (e) => r.match('and the cloud metadata address', String((e as Error).message), /Refusing to scan 169\.254\.169\.254/),
       );
@@ -544,7 +624,7 @@ const scenarios: Scenario[] = [
       } finally { await browser.close(); await guard.close(); }
 
       try {
-        const scanned = await runScan({ targetUrl: `${base}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: true, blockPrivateNetworks: true, networkGuard: fake });
+        const scanned = await runScan({ targetUrl: `${base}/`, extraHeaders: {}, config: { ignoreRules: [], ignorePatterns: [] }, fast: true, blockPrivateNetworks: true, networkGuard: fake, frameworks: ['gdpr'] });
         r.check('a whole guarded scan of a public site completes', scanned.pages.length === 1 && scanned.findings.some((f) => f.id === 'headers/csp-missing'), scanned.findings.map((f) => f.id).join(','), ['feature:ssrf-guard']);
         r.check('and still reaches nothing private', inside.length === 0, inside.join(', '), ['feature:ssrf-guard']);
       } finally { await site.close(); target.closeAllConnections(); target.close(); }
@@ -585,7 +665,7 @@ const scenarios: Scenario[] = [
       const dir = tempDir('cli');
       try {
         const md = path.join(dir, 'report.md'); const htmlFile = path.join(dir, 'report.html'); const pdf = path.join(dir, 'cert.pdf');
-        const full = await runCli([`${site.origin}/`, '--fail-on', 'critical', '--output', md, '--html', htmlFile, '--pdf', pdf, '--slack-webhook', `${sink.origin}/slack`, '--teams-webhook', `${sink.origin}/teams`, '--webhook-url', `${sink.origin}/json`, '--notify-on', 'all', '--max-pages', '2', '--compliance', 'auto', '--framework', 'auto']);
+        const full = await runCli([`${site.origin}/`, '--framework', 'pci,gdpr,wcag', '--fail-on', 'critical', '--output', md, '--html', htmlFile, '--pdf', pdf, '--slack-webhook', `${sink.origin}/slack`, '--teams-webhook', `${sink.origin}/teams`, '--webhook-url', `${sink.origin}/json`, '--notify-on', 'all', '--max-pages', '2']);
         r.equal('a site with critical findings exits 1', full.code, 1, ['feature:exit-code']);
         r.match('the Markdown report is printed', full.stdout, /Bydor Release Gate/, ['feature:cli']);
         r.check('--output wrote the Markdown file', fs.existsSync(md) && fs.readFileSync(md, 'utf8').startsWith(MARKER), 'missing', ['feature:cli-output']);
@@ -600,7 +680,7 @@ const scenarios: Scenario[] = [
 
         const ignoreFile = path.join(dir, 'ignore.json');
         fs.writeFileSync(ignoreFile, JSON.stringify({ ignoreRules: ['headers/csp-missing', 'headers/xfo-missing'], ignorePatterns: [] }));
-        const lax = await runCli([`${site.origin}/`, '--fail-on', 'none', '--config', ignoreFile, '--compliance', 'none', '--webhook-url', `${sink.origin}/lax`]);
+        const lax = await runCli([`${site.origin}/`, '--fail-on', 'none', '--config', ignoreFile, '--framework', 'web', '--webhook-url', `${sink.origin}/lax`]);
         r.equal('--fail-on none exits 0 even with critical findings', lax.code, 0, ['feature:fail-on']);
         r.check('a passing run sends no webhook unless --notify-on all', !sink.hits.some((h) => h.url === '/lax'), 'a webhook was sent for a passing run');
         r.excludes('--config ignoreRules removes the finding', lax.stdout, /headers\/csp-missing/, ['feature:config-allowlist']);
@@ -611,15 +691,15 @@ const scenarios: Scenario[] = [
         r.check('--help prints usage and exits 0', help.code === 0 && /Usage: npm run test:local/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
         const noArgs = await runCli([]);
         r.equal('no URL exits 2', noArgs.code, 2);
-        const badFlag = await runCli([`${site.origin}/`, '--fail-on', 'nonsense']);
+        const badFlag = await runCli([`${site.origin}/`, '--framework', 'web', '--fail-on', 'nonsense']);
         r.check('an invalid --fail-on exits 2 with a message', badFlag.code === 2 && /fail-on|Invalid/i.test(badFlag.stderr), badFlag.stderr.slice(0, 120), ['feature:cli-validation']);
         const badFw = await runCli([`${site.origin}/`, '--framework', 'cobol']);
         r.equal('an invalid --framework exits 2', badFw.code, 2);
-        const badComp = await runCli([`${site.origin}/`, '--compliance', 'nope']);
-        r.equal('an invalid --compliance exits 2', badComp.code, 2);
+        const badComp = await runCli([`${site.origin}/`, '--framework', 'web', '--disable-checks', 'nope']);
+        r.equal('an unknown --disable-checks name exits 2', badComp.code, 2);
         const down = await serve(() => undefined); const dead = down.origin; await down.close();
         sink.hits.length = 0;
-        const unreachable = await runCli([`${dead}/`, '--fail-on', 'none', '--webhook-url', `${sink.origin}/fail`, '--notify-on', 'all']);
+        const unreachable = await runCli([`${dead}/`, '--framework', 'web', '--fail-on', 'none', '--webhook-url', `${sink.origin}/fail`, '--notify-on', 'all']);
         r.check('an unreachable target exits 2 with a clear error', unreachable.code === 2 && /\[bydor\] error/.test(unreachable.stderr), unreachable.stderr.slice(0, 160));
         const failure = sink.hits.find((h) => h.url === '/fail');
         r.check('the failure is sent to the webhook as scan/failed', !!failure && JSON.parse(failure.body).findings?.some((f: { id: string }) => f.id === 'scan/failed'), failure?.body.slice(0, 200) ?? 'no webhook call', ['scan/failed']);
@@ -629,11 +709,11 @@ const scenarios: Scenario[] = [
         const needHeader = await serve((req, res) => { const ok = req.headers['x-verify'] === 'yes'; res.writeHead(ok ? 200 : 403, { 'content-type': 'text/html' }); res.end(ok ? page : 'no'); });
         const needBasic = await serve((req, res) => { const ok = req.headers.authorization === `Basic ${Buffer.from('qa:secret-pass').toString('base64')}`; res.writeHead(ok ? 200 : 401, { 'content-type': 'text/html', 'www-authenticate': 'Basic realm="v"' }); res.end(ok ? page : 'no'); });
         try {
-          const blocked = await runCli([`${needHeader.origin}/`, '--fail-on', 'none', '--compliance', 'none']);
+          const blocked = await runCli([`${needHeader.origin}/`, '--fail-on', 'none', '--framework', 'web']);
           r.match('without --headers the guarded site is a main-status failure', blocked.stdout, /layout\/main-status/);
-          const viaHeader = await runCli([`${needHeader.origin}/`, '--headers', '{"x-verify":"yes"}', '--fail-on', 'none', '--compliance', 'none']);
+          const viaHeader = await runCli([`${needHeader.origin}/`, '--headers', '{"x-verify":"yes"}', '--fail-on', 'none', '--framework', 'web']);
           r.check('--headers lets the scan through', !/layout\/main-status/.test(viaHeader.stdout) && viaHeader.code === 0, viaHeader.stdout.slice(0, 200), ['feature:cli-headers']);
-          const viaBasic = await runCli([`${needBasic.origin}/`, '--auth', 'qa:secret-pass', '--fail-on', 'none', '--compliance', 'none']);
+          const viaBasic = await runCli([`${needBasic.origin}/`, '--auth', 'qa:secret-pass', '--fail-on', 'none', '--framework', 'web']);
           r.check('--auth (HTTP Basic) lets the scan through', !/layout\/main-status/.test(viaBasic.stdout) && viaBasic.code === 0, viaBasic.stdout.slice(0, 200), ['feature:cli-basic-auth']);
           r.excludes('the basic-auth password is never printed', viaBasic.stdout + viaBasic.stderr, 'secret-pass');
         } finally { await needHeader.close(); await needBasic.close(); }

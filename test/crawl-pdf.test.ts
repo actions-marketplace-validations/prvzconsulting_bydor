@@ -5,7 +5,8 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { crawlableLink, Frontier, routeKey, sameSite } from '../src/crawler';
+import { crawlableLink, Frontier, pageTypes, routeKey, sameSite } from '../src/crawler';
+import { routeLabel } from '../src/reporter';
 import { generateCertificateHtml, gitInfo, writePdfCertificate } from '../src/pdf-reporter';
 import { parseMaxPages } from '../src/options';
 import { runScan } from '../src/scanner';
@@ -21,6 +22,34 @@ test('crawler: normalizes and deduplicates routes', () => {
   f.add([`${O}/#x`, `${O}/a`, `${O}/a/`, `${O}/a#s`, `${O}/b`], O);
   assert.deepEqual([f.next(), f.next(), f.next(), f.next()], [`${O}/`, `${O}/a`, `${O}/b`, undefined]);
   assert.equal(f.claim(`${O}/b`, `${O}/a`), false); // redirected to a page already handled
+});
+
+test('crawler: groups addresses into page types', () => {
+  const of = (paths: string[]) => pageTypes(paths.map((p) => O + p));
+  assert.deepEqual(of(['/', '/news/', '/quote/AAPL/', '/quote/SI%3DF/', '/markets/article/why-rates-rose-this-week.html', '/item/42?ref=1']),
+    ['/', '/news', '/quote/*', '/quote/*', '/markets/article/*', '/item/*?ref']);
+  assert.deepEqual(new Set(of([...'abcdefghij'].map((c) => `/shop/${c}`))), new Set(['/shop/*']));
+});
+
+test('crawler: takes one page of each type before a second of any', () => {
+  const f = new Frontier(`${O}/`);
+  f.next();
+  f.add(['/a/1', '/a/2', '/a/3', '/quote/X', '/about'].map((p) => O + p), O);
+  assert.deepEqual([f.next(), f.next(), f.next()], [`${O}/about`, `${O}/a/1`, `${O}/quote/X`]);
+  assert.deepEqual(f.coverage(), { covered: 4, found: 4 });
+  assert.equal(f.next(), `${O}/a/2`);
+});
+
+test('crawler: with more types than the limit, takes top-level pages then the biggest types', () => {
+  const f = new Frontier(`${O}/`);
+  f.next();
+  // Link order is deliberately the worst case: the one-off page first, the big type last.
+  f.add(['/sponsored/offer', '/blog/1', '/blog/2', '/quote/A', '/quote/B', '/quote/C', '/markets'].map((p) => O + p), O);
+  assert.deepEqual([f.next(), f.next(), f.next(), f.next()], [`${O}/markets`, `${O}/quote/A`, `${O}/blog/1`, `${O}/sponsored/offer`]);
+});
+
+test('reports keep the part after # that names a screen', () => {
+  assert.equal(routeLabel(`${O}/app#/orders`, `${O}/`), '/app#/orders');
 });
 
 test('crawler: filters external, non-page and session-changing links', () => {

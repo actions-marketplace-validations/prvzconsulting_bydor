@@ -9,9 +9,10 @@ export const ai = [
   'ai/verbose-provider-error', 'ai/unsafe-html-render', 'ai/not-settled', 'ai/ok',
 ];
 export const others = [
+  'scan/framework-not-named', 'scan/checks-off',
   'secrets/slack-token', 'secrets/slack-webhook', 'secrets/sendgrid-key', 'secrets/gitlab-token', 'secrets/npm-token', 'secrets/shopify-token', 'secrets/supabase-secret-key', 'secrets/twilio-api-key', 'secrets/google-oauth-secret', 'secrets/mailgun-key', 'secrets/possible-secret',
   'headers/exposed-sourcemap', 'headers/private-data-in-page', 'dom/vulnerable-library', 'gdpr/tracker-despite-gpc',
-  'a11y/wcag-violation', 'a11y/wcag-summary',
+  'a11y/wcag-violation',
   'payment/insecure-checkout', 'payment/raw-card-input', 'payment/checkout-csp-or-sri',
   'hipaa/third-party-tracker', 'hipaa/phi-in-url-or-console', 'hipaa/cacheable-portal-page',
   'gdpr/pre-consent-tracker',

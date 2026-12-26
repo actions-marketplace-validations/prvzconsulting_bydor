@@ -185,14 +185,14 @@ test('crawler: redirects to an already scanned page use up max-pages', async () 
   const hits: string[] = [];
   const site = await listen((req, res) => {
     hits.push(req.url!);
-    if (req.url === '/') return page(res, '<a href="/r1">1</a><a href="/r2">2</a><a href="/r3">3</a><a href="/real">4</a>');
+    if (req.url === '/') return page(res, '<a href="/r1">1</a><a href="/r2">2</a><a href="/r3">3</a><a href="/r4">4</a>');
     if (/^\/r\d$/.test(req.url!)) { res.writeHead(302, { location: '/' }); return res.end(); }
     page(res, 'real');
   });
   try {
     const result = await runScan({ targetUrl: `${site.base}/`, extraHeaders: {}, config, maxPages: 3 });
     assert.equal(result.pages.length, 1);
-    assert.ok(!hits.includes('/r3') && !hits.includes('/real'));
+    assert.ok(!hits.includes('/r3') && !hits.includes('/r4'));
   } finally {
     site.close();
   }

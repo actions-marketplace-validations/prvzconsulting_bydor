@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.checkFioriHygiene = exports.hasUsableToken = exports.UI5_REVIEW_BELOW = exports.UI5_OUT_OF_MAINTENANCE_BELOW = exports.sapPiiFieldNames = exports.hasStackTrace = exports.isODataUrl = exports.UI5_BUSY_SELECTOR = exports.UI5_SETTLE_TIMEOUT_MS = void 0;
+exports.detectUi5 = detectUi5;
 exports.prepareUi5 = prepareUi5;
 exports.serviceRoot = serviceRoot;
 exports.parseODataBatch = parseODataBatch;
@@ -16,7 +17,6 @@ const phi_mask_1 = require("../utils/phi-mask");
 const sensitive_1 = require("../utils/sensitive");
 const secrets_1 = require("./secrets");
 exports.UI5_SETTLE_TIMEOUT_MS = 10_000;
-const MAX_METADATA_PROBES = 5;
 const POLL_MS = 150;
 const UI5_TRAFFIC = /sap-ui-(?:core|boot)[\w-]*\.js/i;
 /**
@@ -91,10 +91,14 @@ const pendingODataCount = (visit) => visit.requests.filter((r) => !r.responded &
  * no `getUIDirty()`, and no OData request is still pending. A request that never completes cannot hold the
  * scan: the wait ends at the deadline and the page is reported as not settled. Writes the outcome to `visit.ui5`.
  */
-async function prepareUi5(visit, framework, timeoutMs = exports.UI5_SETTLE_TIMEOUT_MS) {
-    const forced = framework === 'fiori';
+/** Signs that a page is SAPUI5. Reads the page once; waits for nothing. */
+async function detectUi5(visit) {
     const seen = await (0, async_1.withTimeout)(visit.page.evaluate(readUi5Signals), 3_000).catch(() => undefined);
     const signals = [...(visit.requests.some((r) => UI5_TRAFFIC.test(r.url)) ? ['sap-ui-core.js (network)'] : []), ...(seen?.signals ?? [])];
+    return { seen, signals };
+}
+async function prepareUi5(visit, forced, timeoutMs = exports.UI5_SETTLE_TIMEOUT_MS) {
+    const { seen, signals } = await detectUi5(visit);
     if (!forced && !signals.length) {
         visit.ui5 = { detected: false, settled: true, waitedMs: 0 };
         return;
@@ -297,7 +301,7 @@ const readUnsafeControls = () => {
         reasons.forEach((r) => set.add(r));
         found.set(id, set);
     }
-    return [...found].slice(0, 10).map(([id, reasons]) => ({ id, reasons: [...reasons] }));
+    return [...found].map(([id, reasons]) => ({ id, reasons: [...reasons] }));
 };
 // ── Anonymous rows, verbose errors, versions ──────────────────────────────────────
 const normalizeKey = (k) => k.replace(/[_-]/g, '').toLowerCase();
@@ -460,7 +464,7 @@ const readUi5Dom = () => {
         const r = el.getBoundingClientRect();
         return r.width * r.height >= viewport * 0.5;
     });
-    return { iconButtons: iconButtons.slice(0, 20), tables: tables.slice(0, 20), blockLayer };
+    return { iconButtons, tables, blockLayer };
 };
 /** Tolerates a page that answers with something else, such as a test double. */
 const asDom = (raw) => {
@@ -499,7 +503,7 @@ const checkFioriHygiene = async (ctx) => {
     const resources = ctx.resources();
     const out = [];
     const add = (id, severity, title, detail, remediation) => out.push({ id: `fiori/${id}`, category: 'fiori', severity, title, detail, remediation, location: ctx.targetUrl });
-    const list = (items, n = 4) => items.slice(0, n).join('; ') + (items.length > n ? ` (+${items.length - n} more)` : '');
+    const list = (items) => items.join('; ');
     const label = (r) => `${r.method} ${(0, secrets_1.redactUrl)(pathOf(r.url))}`;
     const odata = resources.filter((r) => (0, exports.isODataUrl)(r.url));
     // 1. Unsafe HTML controls: rendered DOM first, then first-party controller source.
@@ -548,7 +552,7 @@ const checkFioriHygiene = async (ctx) => {
             && !r.requestHeaders.authorization && !r.requestHeaders.cookie && root)
             exposed.add(root);
     }
-    for (const root of [...roots].filter((r) => !exposed.has(r)).slice(0, MAX_METADATA_PROBES)) {
+    for (const root of [...roots].filter((r) => !exposed.has(r))) {
         const res = await ctx.probe(`${root}/$metadata`, {}, { anonymous: true }).catch(() => null);
         if (res?.status === 200 && isEdmx(res.body))
             exposed.add(root);
@@ -564,7 +568,7 @@ const checkFioriHygiene = async (ctx) => {
         if (root && r.method === 'GET' && r.status === 200 && pathOf(r.url).replace(/\/$/, '') === root && isServiceDoc(r.body) && !r.requestHeaders.authorization && !r.requestHeaders.cookie)
             docs.add(root);
     }
-    for (const root of [...roots].filter((r) => !docs.has(r)).slice(0, MAX_METADATA_PROBES)) {
+    for (const root of [...roots].filter((r) => !docs.has(r))) {
         const res = await ctx.probe(`${root}/`, {}, { anonymous: true }).catch(() => null);
         if (res?.status === 200 && isServiceDoc(res.body))
             docs.add(root);

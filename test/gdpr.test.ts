@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkPrivacyA11y, ESSENTIAL_COOKIE, isTrackingCookie } from '../src/checks/privacy-a11y';
 import { applyConfig } from '../src/config';
-import { fakeContext, html, ids, noCheckErrors, request, scanRoutes } from './helpers';
+import { fakeContext, html, ids, noCheckErrors, request, scanRoutes as scanAs, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['gdpr'], ...opts });
 
 const gdpr = (r: { findings: { category: string }[] }) => r.findings.filter((f) => f.category === 'gdpr') as import('../src/types').Finding[];
 
@@ -97,11 +99,11 @@ test('e2e: passive by design, the consent button is never clicked', async () => 
 
 test('e2e: --compliance excludes gdpr when other modules are named, and none disables everything', async () => {
   const route = { '/': (_q: unknown, res: import('node:http').ServerResponse) => html(res, PAGE("document.cookie = '_ga=GA1.1.1.1; path=/';")) };
-  const onlyPci = (await scanRoutes(route, '/', { compliance: { auto: false, modules: ['pci'] } })).result;
+  const onlyPci = (await scanRoutes(route, '/', { framework: ['pci'] })).result;
   assert.equal(onlyPci.findings.some((f) => f.category === 'gdpr' || f.category === 'a11y' || f.category === 'hipaa'), false);
-  const none = (await scanRoutes(route, '/', { compliance: { auto: false, modules: [] } })).result;
+  const none = (await scanRoutes(route, '/', { framework: [] })).result;
   assert.deepEqual(none.findings.filter((f) => ['gdpr', 'a11y', 'hipaa', 'pci'].includes(f.category)), []);
-  const only = (await scanRoutes(route, '/', { compliance: { auto: false, modules: ['gdpr'] } })).result;
+  const only = (await scanRoutes(route, '/', { framework: ['gdpr'] })).result;
   assert.deepEqual(only.findings.filter((f) => ['a11y', 'hipaa', 'pci'].includes(f.category)), []);
   assert.ok(only.findings.some((f) => f.id === 'gdpr/pre-consent-tracker'));
 });

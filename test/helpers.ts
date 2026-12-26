@@ -35,10 +35,11 @@ export const html = (res: http.ServerResponse, body: string, headers: http.Outgo
   res.end(body);
 };
 
-export interface ScanOpts { compliance?: ComplianceSelection; framework?: Framework; log?: (m: string) => void; maxPages?: number; fast?: boolean; blockPrivateNetworks?: boolean }
+export interface ScanOpts { framework?: Framework | Framework[]; disabledChecks?: string[]; log?: (m: string) => void; maxPages?: number; fast?: boolean; blockPrivateNetworks?: boolean }
 
 /** Serves `routes` (path -> handler) and scans `path`. Always closes the server. */
 export async function scanRoutes(routes: Record<string, Handler>, path: string, opts: ScanOpts = {}): Promise<{ result: ScanResult; fixture: Fixture }> {
+  const { framework, ...rest } = opts;
   const fixture = await serve((req, res, body) => {
     const key = (req.url ?? '/').split('?')[0];
     const route = routes[key];
@@ -46,7 +47,7 @@ export async function scanRoutes(routes: Record<string, Handler>, path: string, 
     else { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); }
   });
   try {
-    const result = await runScan({ targetUrl: `${fixture.origin}${path}`, extraHeaders: {}, config, ...opts });
+    const result = await runScan({ targetUrl: `${fixture.origin}${path}`, extraHeaders: {}, config, ...rest, frameworks: framework === undefined ? undefined : [framework].flat() });
     return { result, fixture };
   } finally {
     await fixture.close();
@@ -73,6 +74,6 @@ export function fakeContext(url: string, visit: Partial<Visit> = {}, options: {
   return {
     targetUrl: url, origin: new URL(url).origin, visits: [full], resources: () => full.resources,
     authenticated: !!options.authenticated, hasCredentials: false, probe: options.probe ?? (async () => null),
-    compliance: options.compliance, framework: options.framework,
+    compliance: options.compliance, frameworks: options.framework ? [options.framework] : [],
   };
 }

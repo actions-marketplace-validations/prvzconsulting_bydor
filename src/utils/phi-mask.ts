@@ -51,6 +51,7 @@ export const maskFinding = (f: Finding): Finding => ({
   ...f,
   title: maskSensitive(f.title),
   detail: maskSensitive(f.detail),
+  items: f.items?.map((i) => ({ what: maskSensitive(i.what), pages: i.pages?.map(maskSensitive) })),
   remediation: maskSensitive(f.remediation),
   location: f.location === undefined ? undefined : maskSensitive(f.location),
   routes: f.routes?.map(maskSensitive),

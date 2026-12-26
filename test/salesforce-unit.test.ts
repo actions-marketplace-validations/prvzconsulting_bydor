@@ -149,7 +149,7 @@ test('trafficSignals: needs real Aura/LWR traffic or markup, not just an /s/ pat
 });
 
 test('options: --framework accepts salesforce, and rejects near misses', () => {
-  assert.equal(parseFramework('salesforce'), 'salesforce');
-  assert.equal(parseFramework(' Salesforce '), 'salesforce');
-  for (const bad of ['sfdc', 'lwc', 'salesforce,fiori', 'aura']) assert.throws(() => parseFramework(bad), /Invalid framework/, bad);
+  assert.deepEqual(parseFramework('salesforce'), ['salesforce']);
+  assert.deepEqual(parseFramework(' Salesforce ,ai'), ['salesforce', 'ai']);
+  for (const bad of ['sfdc', 'lwc', 'auto', 'aura']) assert.throws(() => parseFramework(bad), /Invalid framework/, bad);
 });

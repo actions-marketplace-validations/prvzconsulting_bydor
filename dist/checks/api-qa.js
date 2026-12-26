@@ -49,7 +49,6 @@ const async_1 = require("../utils/async");
 const origin_1 = require("../utils/origin");
 const sensitive_1 = require("../utils/sensitive");
 Object.defineProperty(exports, "sensitiveFields", { enumerable: true, get: function () { return sensitive_1.sensitiveFields; } });
-const MAX_OPERATIONS = 50;
 const MAX_SPEC_BYTES = 10 * 1024 * 1024;
 const PUBLIC_SEGMENT = /^(?:health|healthz|livez|readyz|ping|status|version|public|docs|openapi(?:\.json)?|swagger(?:\.json)?|\.well-known|auth|oauth2?|login|signin|signup|register|csrf)$/i;
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'x-api-key'];
@@ -232,7 +231,7 @@ const checkApiQa = async (ctx) => {
             hygiene.cache.add(endpoint);
     };
     // Spec endpoints.
-    const list = [...operations.values()].slice(0, MAX_OPERATIONS);
+    const list = [...operations.values()];
     let answered = 0;
     const ok = (r) => !!r && r.status >= 200 && r.status < 300;
     const results = await (0, async_1.mapPool)(list, async_1.PROBE_CONCURRENCY, async (op) => {
@@ -292,7 +291,7 @@ const checkApiQa = async (ctx) => {
                 graphql.add(`${u.origin}${u.pathname}`);
         }
     const introspects = (r) => !!(r && r.status === 200 && parseJson(r.headers, r.body)?.data?.__schema?.queryType);
-    const endpoints = [...graphql].filter((g) => (0, origin_1.isSameOrigin)(g, ctx.origin)).slice(0, 5);
+    const endpoints = [...graphql].filter((g) => (0, origin_1.isSameOrigin)(g, ctx.origin));
     const open = await (0, async_1.mapPool)(endpoints, async_1.PROBE_CONCURRENCY, async (endpoint) => {
         const get = new URL(endpoint);
         get.searchParams.set('query', INTROSPECTION);
@@ -323,7 +322,7 @@ const checkApiQa = async (ctx) => {
         const all = [...set].sort();
         out.push({
             id: 'api/cache-or-nosniff', category: 'api', severity: 'warning', title,
-            detail: `${problem}: ${all.slice(0, 6).join(', ')}${all.length > 6 ? ` (+${all.length - 6} more)` : ''}`,
+            detail: `${problem}: ${all.join(', ')}`,
             remediation, location: all.join(' '), routes: all,
         });
     };
@@ -342,7 +341,7 @@ const checkApiQa = async (ctx) => {
         out.push({
             id: 'api/not-tested', category: 'api', severity: 'info',
             title: `${skipped} GET operation(s) were not tested`,
-            detail: `Skipped because a required parameter has no example value, the path looks state-changing, or the ${MAX_OPERATIONS}-operation limit was reached.`,
+            detail: `Skipped because a required parameter has no example value, or the path looks state-changing.`,
             remediation: 'Add `example` values for path and required query parameters to include them.',
         });
     }

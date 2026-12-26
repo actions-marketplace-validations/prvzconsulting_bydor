@@ -114,7 +114,7 @@ async function scanPage(html: string, path = '/') {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   try {
-    return await runScan({ targetUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, extraHeaders: {}, config });
+    return await runScan({ targetUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, extraHeaders: {}, config, frameworks: path.includes('patient') ? ['hipaa', 'pci', 'gdpr', 'wcag'] : ['pci', 'gdpr', 'wcag'] });
   } finally {
     server.closeAllConnections();
     server.close();
@@ -132,9 +132,9 @@ test('scan: raw card inputs and axe-core WCAG violations on a real page', async 
   assert.equal(raw.severity, 'critical');
   assert.match(raw.detail, /card_number, security/);
   const wcag = of.filter((f) => f.id === 'a11y/wcag-violation');
-  assert.ok(wcag.some((f) => f.severity === 'critical' && /image-alt/.test(f.detail)), 'missing alt is critical');
-  assert.ok(wcag.some((f) => f.severity === 'critical' && /\blabel\b/.test(f.detail)), 'missing labels are critical');
-  assert.ok(wcag.some((f) => f.severity === 'warning' && /html-has-lang/.test(f.detail)), 'missing lang is serious');
+  assert.ok(wcag.some((f) => f.severity === 'critical' && /image-alt/.test(f.remediation)), 'missing alt is critical');
+  assert.ok(wcag.some((f) => f.severity === 'critical' && /`label`/.test(f.remediation)), 'missing labels are critical');
+  assert.ok(wcag.some((f) => f.severity === 'warning' && /html-has-lang/.test(f.remediation)), 'missing lang is serious');
   assert.equal(of.some((f) => f.id === 'a11y/basic-wcag-sanity'), false, 'the hand-rolled check is gone');
   assert.match(renderMarkdown(result, 'critical'), /Compliance · PCI-DSS/);
   assert.match(renderMarkdown(result, 'critical'), /Compliance · WCAG/);

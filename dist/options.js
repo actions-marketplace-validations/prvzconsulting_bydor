@@ -6,8 +6,9 @@ exports.parseHeaders = parseHeaders;
 exports.parseBasicAuth = parseBasicAuth;
 exports.parseMaxPages = parseMaxPages;
 exports.parseTargetUrl = parseTargetUrl;
-exports.parseCompliance = parseCompliance;
+exports.complianceFor = complianceFor;
 exports.parseFramework = parseFramework;
+exports.parseDisabledChecks = parseDisabledChecks;
 const types_1 = require("./types");
 function parseFailOn(v) {
     const s = (v ?? '').trim().toLowerCase() || 'critical';
@@ -69,24 +70,27 @@ function parseTargetUrl(v) {
         throw new Error('target-url must be http(s).');
     return u.toString();
 }
-/** `auto` (default), `none`, or a comma-separated list of pci, hipaa, gdpr, a11y. */
-function parseCompliance(v) {
-    const tokens = (v ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
-    const bad = () => new Error(`Invalid compliance "${v}". Use 'auto', 'none', or a comma-separated list of: ${types_1.COMPLIANCE_MODULES.join(', ')}.`);
-    if (!tokens.length || (tokens.length === 1 && tokens[0] === 'auto'))
-        return { auto: true, modules: types_1.COMPLIANCE_MODULES };
-    if (tokens.length === 1 && tokens[0] === 'none')
-        return { auto: false, modules: [] };
-    const modules = [...new Set(tokens)].map((t) => {
-        if (!types_1.COMPLIANCE_MODULES.includes(t))
-            throw bad();
-        return t;
-    });
+const list = (v) => [...new Set((v ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))];
+/** The compliance modules named by the framework setting. None runs unless named. */
+function complianceFor(frameworks) {
+    const modules = types_1.COMPLIANCE_MODULES.filter((m) => frameworks.includes(m === 'a11y' ? 'wcag' : m));
     return { auto: false, modules };
 }
+/** Required: one of FRAMEWORKS, or a comma list for a site that is more than one. */
 function parseFramework(v) {
-    const s = (v ?? '').trim().toLowerCase() || 'auto';
-    if (s === 'auto' || s === 'fiori' || s === 'salesforce' || s === 'ai')
-        return s;
-    throw new Error(`Invalid framework "${v}". Use 'auto', 'fiori', 'salesforce' or 'ai'.`);
+    const tokens = list(v);
+    const use = `Use ${types_1.FRAMEWORKS.map((f) => `'${f}'`).join(', ')}, or a comma-separated list. 'web' runs the basic checks only; every other name adds its own. 'performance' or 'perf-<check>' alone runs only performance.`;
+    if (!tokens.length)
+        throw new Error(`framework is required. ${use}`);
+    if (!tokens.every((t) => types_1.FRAMEWORKS.includes(t)))
+        throw new Error(`Invalid framework "${v}". ${use}`);
+    return tokens;
+}
+/** Checks to switch off for this scan. A misspelt name is refused, so nothing stays on by accident. */
+function parseDisabledChecks(v) {
+    const tokens = list(v);
+    const bad = tokens.find((t) => !types_1.CHECK_NAMES.includes(t));
+    if (bad)
+        throw new Error(`Unknown check "${bad}". Checks: ${types_1.CHECK_NAMES.join(', ')}.`);
+    return tokens;
 }

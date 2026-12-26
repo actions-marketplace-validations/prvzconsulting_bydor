@@ -9,7 +9,9 @@ import { generateCertificateHtml, writePdfCertificate } from '../src/pdf-reporte
 import { publishToGitHub, renderMarkdown } from '../src/reporter';
 import { buildJsonPayload, buildSlackPayload, buildTeamsPayload, sendNotifications } from '../src/webhook-reporter';
 import type { CapturedResponse, ScanResult } from '../src/types';
-import { fakeContext, html, ids, noCheckErrors, request, scanRoutes, serve } from './helpers';
+import { fakeContext, html, ids, noCheckErrors, request, scanRoutes as scanAs, serve, type Handler, type ScanOpts } from './helpers';
+
+const scanRoutes = (routes: Record<string, Handler>, path: string, opts: ScanOpts = {}) => scanAs(routes, path, { framework: ['hipaa'], ...opts });
 
 const RAW = ['123-45-6789', '987654', '4111111111111111', '4111 1111 1111 1111', '1980-02-03'];
 const leaks = (text: string) => RAW.filter((r) => text.includes(r));

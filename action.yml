@@ -36,26 +36,17 @@ inputs:
     description: 'Path for a PDF QA sign-off certificate (relative to the workspace). Empty disables it.'
     required: false
     default: ''
-  executive-report:
-    description: 'Path for a report written for non-technical readers: .html, or .pdf for a PDF. Empty disables it.'
-    required: false
-    default: ''
-  run-by:
-    description: 'Name printed on the executive report. Default: the GitHub user who triggered the run.'
-    required: false
-    default: ''
   openapi:
     description: 'Path (relative to the workspace) or URL of an OpenAPI 3 / Swagger 2 JSON document for API QA checks.'
     required: false
     default: ''
-  compliance:
-    description: "Compliance hygiene modules: 'auto' (default; each decides from the page), 'none', or a comma list of pci, hipaa, gdpr, a11y. A named list forces those checks on every page and skips the rest. Technical checks, not certification."
-    required: false
-    default: 'auto'
   framework:
-    description: "'auto' (default): SAP Fiori / SAPUI5 and Salesforce Experience Cloud checks run only when the framework is detected on the page. 'fiori', 'salesforce' or 'ai' forces that one (the AI / LLM integration checks also run automatically when AI traffic is seen)."
+    description: "What to check the site as: web, salesforce, fiori, ai, hipaa, pci, gdpr or wcag, or a comma list (salesforce,hipaa). Basic checks always run; anything else runs only when named. 'web' adds nothing. performance (or perf-compression, perf-caching, perf-images, perf-scripts, perf-repeated-calls, perf-dev-build) alone runs only performance; add web to run both."
+    required: true
+  disable-checks:
+    description: 'Comma list of checks to switch off for this run, for example secrets,cors. The report lists them.'
     required: false
-    default: 'auto'
+    default: ''
   auth-state:
     description: 'Path to a Playwright storageState JSON file, to scan behind a login.'
     required: false
@@ -112,9 +103,6 @@ outputs:
   pdf-report:
     description: 'Absolute path of the generated PDF certificate, if requested.'
     value: ${{ steps.scan.outputs.pdf-report }}
-  executive-report:
-    description: 'Absolute path of the executive report, if requested.'
-    value: ${{ steps.scan.outputs.executive-report }}
 runs:
   using: 'composite'
   steps:
@@ -153,11 +141,9 @@ runs:
         INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
         INPUT_MAX-PAGES: ${{ inputs.max-pages }}
         INPUT_PDF-REPORT: ${{ inputs.pdf-report }}
-        INPUT_EXECUTIVE-REPORT: ${{ inputs.executive-report }}
-        INPUT_RUN-BY: ${{ inputs.run-by }}
         INPUT_OPENAPI: ${{ inputs.openapi }}
-        INPUT_COMPLIANCE: ${{ inputs.compliance }}
         INPUT_FRAMEWORK: ${{ inputs.framework }}
+        INPUT_DISABLE-CHECKS: ${{ inputs.disable-checks }}
         INPUT_AUTH-STATE: ${{ inputs.auth-state }}
         INPUT_LOGIN-URL: ${{ inputs.login-url }}
         INPUT_LOGIN-USERNAME: ${{ inputs.login-username }}

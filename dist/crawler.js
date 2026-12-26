@@ -4,6 +4,7 @@ exports.Frontier = exports.isUnsafeUrl = void 0;
 exports.routeKey = routeKey;
 exports.crawlableLink = crawlableLink;
 exports.sameSite = sameSite;
+exports.pageTypes = pageTypes;
 exports.extractLinks = extractLinks;
 const async_1 = require("./utils/async");
 const DOWNLOAD = /\.(?:pdf|zip|tar|gz|tgz|rar|7z|exe|msi|dmg|apk|iso|png|jpe?g|gif|webp|avif|svg|ico|bmp|mp[34]|webm|mov|avi|wav|woff2?|ttf|eot|csv|xlsx?|docx?|pptx?|txt|xml|json|rss|ics)$/i;
@@ -58,10 +59,37 @@ function sameSite(a, b) {
     const host = (s) => { const u = new URL(s); return `${u.hostname.replace(/^www\./, '')}:${u.port}`; };
     return host(a) === host(b);
 }
-/** Breadth-first queue of routes, each offered once. */
+// A part of an address that names one item rather than one kind of page: an ID, a code such as a ticker, or a headline.
+const ITEM = /\d|%|^[^a-z]+$|(?:[-_][^-_]*){3}/;
+/** Under one section, this many different plain names are items too (categories, authors, tags). */
+const MANY = 10;
+/** Groups addresses into page types by their pattern, such as `/quote/*` or `/markets/article/*`. */
+function pageTypes(urls) {
+    const parsed = urls.map((url) => {
+        const u = new URL(url);
+        const parts = u.pathname.split('/').filter(Boolean).map((p) => (ITEM.test(p) ? '*' : p));
+        return { parts, parent: parts.slice(0, -1).join('/'), query: [...new Set(u.searchParams.keys())].filter((k) => !TRACKING_PARAM.test(k)).sort() };
+    });
+    const names = new Map();
+    for (const { parts, parent } of parsed) {
+        if (parts.length > 1)
+            names.set(parent, (names.get(parent) ?? new Set()).add(parts[parts.length - 1]));
+    }
+    return parsed.map(({ parts, parent, query }) => {
+        const many = parts.length > 1 && names.get(parent).size >= MANY;
+        return `/${(many ? [...parts.slice(0, -1), '*'] : parts).join('/')}${query.length ? `?${query.join('&')}` : ''}`;
+    });
+}
+/** A page type one step from the root that is a single named page, such as `/about`. */
+const isTopLevel = (type) => /^\/[^/*]*$/.test(type.split('?')[0]);
+/**
+ * The routes waiting to be scanned, each offered once. The next one is from the page type scanned least, so a site
+ * with hundreds of articles does not use up the limit on articles. The order is fixed: the same links give the same pages.
+ */
 class Frontier {
     seen = new Set();
     queue = [];
+    taken = [];
     constructor(entry) {
         this.seen.add(routeKey(entry));
         this.queue.push(entry);
@@ -75,7 +103,37 @@ class Frontier {
             this.queue.push(url);
         }
     }
-    next() { return this.queue.shift(); }
+    next() {
+        const types = pageTypes([...this.taken, ...this.queue]);
+        const scanned = new Map();
+        for (const type of types.slice(0, this.taken.length))
+            scanned.set(type, (scanned.get(type) ?? 0) + 1);
+        const size = new Map();
+        for (const type of types)
+            size.set(type, (size.get(type) ?? 0) + 1);
+        // Least scanned first, then top-level pages, then the type with the most addresses, then the one found first.
+        const rank = (i) => {
+            const type = types[this.taken.length + i];
+            return [scanned.get(type) ?? 0, isTopLevel(type) ? 0 : 1, -size.get(type)];
+        };
+        let best = 0;
+        for (let i = 1; i < this.queue.length; i++) {
+            const [a, b] = [rank(i), rank(best)];
+            if ((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0)
+                best = i;
+        }
+        const [url] = this.queue.splice(best, 1);
+        if (url)
+            this.taken.push(url);
+        return url;
+    }
+    /** How many of the page types found have had at least one page scanned. */
+    coverage() {
+        const types = pageTypes([...this.taken, ...this.queue]);
+        return { covered: new Set(types.slice(0, this.taken.length)).size, found: new Set(types).size };
+    }
+    /** Links found but not visited yet. */
+    pending() { return [...this.queue]; }
     /** Records where a navigation actually ended up; false if that route was already covered. */
     claim(requested, final) {
         const key = routeKey(final);

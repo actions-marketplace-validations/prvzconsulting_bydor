@@ -7,6 +7,7 @@ import { parse } from 'acorn';
 import type { Check, Finding, Severity } from '../types';
 import { redactText, redactUrl, VENDOR_SCRIPT } from './secrets';
 import { withTimeout } from '../utils/async';
+import { listed } from '../utils/listed';
 
 type Node = any; // ESTree node
 type Tag = 'url' | 'storage' | 'input' | 'message' | 'params' | 'urlobj' | 'event' | 'element';
@@ -425,7 +426,7 @@ export const checkDomSecurity: Check = async (ctx) => {
     const list = [...new Set(matches.map((h) => `\`${h.snippet}\` (${h.label}, line ${h.line})`))];
     out.push({
       id: `dom/${rule}`, category: 'dom', severity: matches[0].severity, title: meta.title,
-      detail: list.slice(0, 4).join('; ') + (list.length > 4 ? ` (+${list.length - 4} more)` : ''),
+      ...listed(list),
       remediation: meta.remediation,
       location: [ctx.targetUrl, ...new Set(matches.map((h) => h.label))].join(' '),
     });
@@ -434,7 +435,7 @@ export const checkDomSecurity: Check = async (ctx) => {
     out.push({
       id: 'dom/not-analyzed', category: 'dom', severity: 'info',
       title: `${skipped.length} script(s) could not be analyzed`,
-      detail: skipped.slice(0, 5).join(', '), remediation: 'Review these scripts manually.',
+      ...listed(skipped), remediation: 'Review these scripts manually.',
     });
   }
   if (!hits.length) {

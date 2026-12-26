@@ -100,7 +100,7 @@ const checkPaymentHygiene = async (ctx) => {
     }
     const out = [];
     const add = (id, severity, title, detail, remediation) => out.push({ id: `payment/${id}`, category: 'pci', severity, title, detail, remediation, location: ctx.targetUrl });
-    const list = (s) => [...s].slice(0, 3).join(', ') + (s.size > 3 ? ` (+${s.size - 3} more)` : '');
+    const list = (s) => [...s].join(', ');
     const plainPage = /^http:/i.test(route) && !(0, origin_1.isLoopback)(route) && (sdks.size > 0 || paymentForm || cardFields.size > 0);
     if (plainPage || insecure.size) {
         add('insecure-checkout', 'critical', 'Payment or checkout page is not fully encrypted', [plainPage ? `The page is served over plain HTTP: ${(0, secrets_1.redactUrl)(route)}` : '', insecure.size ? `Plain-HTTP resources or form targets: ${list(insecure)}` : ''].filter(Boolean).join('. '), 'Serve the whole checkout, including every script, frame, image and form target, over HTTPS.');

@@ -17,6 +17,7 @@ export const CATEGORIES = {
   fiori: { group: 'Framework', label: 'SAP Fiori / SAPUI5 hygiene', summary: 'Fiori/UI5' },
   salesforce: { group: 'Framework', label: 'Salesforce Experience Cloud / LWC hygiene', summary: 'Salesforce' },
   ai: { group: 'Framework', label: 'AI / LLM integration hygiene', summary: 'AI/LLM' },
+  performance: { group: 'Performance', label: 'Delivery & build', summary: 'Delivery' },
 } as const;
 export type Category = keyof typeof CATEGORIES;
 
@@ -28,7 +29,15 @@ export interface ComplianceSelection {
   auto: boolean;
   modules: readonly ComplianceModule[];
 }
-export type Framework = 'auto' | 'fiori' | 'salesforce' | 'ai';
+/** What the site is built with. Named by the user: nothing is run on the strength of detection. */
+/** The performance checks, each of which can be named alone as `perf-<name>`. */
+export const PERF_CHECKS = ['compression', 'caching', 'images', 'scripts', 'repeated-calls', 'dev-build'] as const;
+export type PerfCheck = (typeof PERF_CHECKS)[number];
+export type Framework = 'web' | 'salesforce' | 'fiori' | 'ai' | 'hipaa' | 'pci' | 'gdpr' | 'wcag' | 'performance' | `perf-${PerfCheck}`;
+export const FRAMEWORKS: readonly Framework[] = ['web', 'salesforce', 'fiori', 'ai', 'hipaa', 'pci', 'gdpr', 'wcag', 'performance', ...PERF_CHECKS.map((c): Framework => `perf-${c}`)];
+/** The names that switch a single check off. */
+export const CHECK_NAMES = ['secrets', 'dom-security', 'source-maps', 'libraries', 'page-data', 'payment-hygiene', 'hipaa-hygiene', 'privacy-a11y',
+  'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa', 'performance'] as const;
 
 /** What the scanner learned about LLM / AI traffic on a page. */
 export interface AiState {
@@ -77,7 +86,16 @@ export interface SalesforceState {
   waitedMs: number;
 }
 
+/** One place a problem was seen: an element, a request, a message. */
+export interface FindingItem {
+  what: string;
+  /** Page URLs it was seen on. A check leaves this out; merging fills it from the finding's routes. */
+  pages?: string[];
+}
+
 export interface Finding {
+  /** The places behind `detail`, one by one, when there can be several. */
+  items?: FindingItem[];
   id: string;
   category: Category;
   severity: Severity;
@@ -104,6 +122,8 @@ export interface CapturedResponse {
   /** lower-cased header name -> value */
   headers: Record<string, string>;
   setCookies: string[];
+  /** Body size as sent over the network, compressed if it was. Absent when the browser could not say. */
+  transferBytes?: number;
   requestHeaders: Record<string, string>;
   body?: string;
   /** The request's own body (truncated), kept only for POST/PUT/PATCH to JSON-ish endpoints. */
@@ -181,8 +201,8 @@ export interface ScanContext {
   authenticated: boolean;
   /** --compliance selection. Absent means auto. */
   compliance?: ComplianceSelection;
-  /** --framework selection. Absent means auto. */
-  framework?: Framework;
+  /** --framework selection. */
+  frameworks: Framework[];
   /** Parsed --openapi document, if one was supplied. */
   openapi?: import('./checks/api-qa').ApiSpec;
 }
@@ -190,6 +210,14 @@ export interface ScanContext {
 export type Check = (ctx: ScanContext) => Promise<Finding[]>;
 
 export interface ScanResult {
+  /** How a crawl chose its pages, printed in the reports. */
+  pageSelection?: string;
+  /** The browser was signed in (saved session or form login). Printed in the reports. */
+  signedIn?: boolean;
+  /** Only performance was asked for: no security, layout or compliance check ran. */
+  performanceOnly?: boolean;
+  /** Which performance checks ran, in words. Printed in the reports. */
+  performanceChecked?: string;
   targetUrl: string;
   /** Page URLs that were scanned, entry first. */
   pages: string[];

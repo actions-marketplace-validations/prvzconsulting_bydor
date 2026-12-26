@@ -8,12 +8,12 @@
  * Read-only, like the CLI. Throws (with credentials scrubbed) if the target cannot be scanned; use `scanFailureReport`
  * to turn that into a report-shaped answer.
  */
-import { buildExecutive, type ExecutiveSummary } from './executive';
 import { guidanceFor, type Guidance } from './guidance';
-import { parseBasicAuth, parseCompliance, parseFramework, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFramework, parseMaxPages, parseTargetUrl } from './options';
 import { runScan as scanSite } from './scanner';
 import type { AuthOptions } from './auth';
 import { CATEGORIES, type BydorConfig, type FailOn, type Finding, type ScanResult, type Severity } from './types';
+import type { ScanProgress } from './scanner';
 
 export const SCAN_REPORT_VERSION = 1;
 
@@ -26,10 +26,10 @@ export interface ScanConfig {
   basicAuth?: { username: string; password: string } | string;
   /** Sign in first. Either a Playwright storage-state file or a login form. */
   auth?: AuthOptions;
-  /** `auto` (default), `none`, or a comma list of `pci`, `hipaa`, `gdpr`, `a11y`. */
-  compliance?: string;
-  /** `auto` (default), `fiori`, `salesforce` or `ai`. */
-  framework?: string;
+  /** Required: `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. */
+  framework: string;
+  /** Comma list of check names to switch off for this scan. */
+  disableChecks?: string;
   openapi?: string;
   ignoreRules?: string[];
   ignorePatterns?: string[];
@@ -39,8 +39,7 @@ export interface ScanConfig {
   fast?: boolean;
   deadlineMs?: number;
   log?: (message: string) => void;
-  /** Who started the scan, printed on the executive report. */
-  runBy?: string;
+  onPage?: (progress: ScanProgress) => void;
 }
 
 export interface ReportFinding extends Finding {
@@ -57,6 +56,8 @@ export interface ReportFinding extends Finding {
 export interface ScanReport {
   schemaVersion: typeof SCAN_REPORT_VERSION;
   targetUrl: string;
+  /** The browser was signed in for this scan. */
+  signedIn?: boolean;
   scannedAt: string;
   durationMs: number;
   pages: string[];
@@ -68,15 +69,16 @@ export interface ScanReport {
   plainSummary: string;
   ignoredCount: number;
   findings: ReportFinding[];
-  /** The same scan for a reader who decides about the release: decision, impact, next step, owner and pages per issue. */
-  executive: ExecutiveSummary;
+  pageSelection?: string;
+  performanceChecked?: string;
+  performanceOnly?: boolean;
 }
 
 const ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2, pass: 3 };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Adds guidance to every finding and builds the summary. Pure: used by `runScan` and by tests. */
-export function buildReport(result: ScanResult, scannedAt = new Date(), options: { failOn?: FailOn; runBy?: string } = {}): ScanReport {
+export function buildReport(result: ScanResult, scannedAt = new Date()): ScanReport {
   const findings: ReportFinding[] = [...result.findings]
     .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
     .map((f) => {
@@ -99,7 +101,7 @@ export function buildReport(result: ScanResult, scannedAt = new Date(), options:
   ].filter(Boolean).join(' ');
   return {
     schemaVersion: SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
-    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, executive: buildExecutive(result, { ...options, scannedAt }),
+    pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
   };
 }
 
@@ -122,14 +124,15 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     maxPages: parseMaxPages(config.maxPages === undefined ? undefined : String(config.maxPages)),
     openapi: config.openapi,
     auth: config.auth,
-    compliance: parseCompliance(config.compliance),
-    framework: parseFramework(config.framework),
+    frameworks: parseFramework(config.framework),
+    disabledChecks: parseDisabledChecks(config.disableChecks),
     blockPrivateNetworks: config.blockPrivateNetworks,
     fast: config.fast,
     deadlineMs: config.deadlineMs,
     log: config.log,
+    onPage: config.onPage,
   });
-  return buildReport(result, new Date(), { runBy: config.runBy });
+  return buildReport(result);
 }
 
 export type { Guidance };

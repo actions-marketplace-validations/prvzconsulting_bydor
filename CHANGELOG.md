@@ -1,0 +1,40 @@
+# Change log
+
+## 1.3.1 (2026-12-25)
+- Fewer false alarms: links inside closed sections, and the page behind an open pop-up window, are no longer reported as covered.
+- Libraries inside Salesforce's own components are reported as supplied by the platform (information), not as yours to upgrade.
+- "Skip to content" links that show only on keyboard focus are no longer reported as covered.
+- Page data that only names `dangerouslySetInnerHTML` is no longer read as AI output being written as raw HTML.
+
+## 1.3.0 (2026-12-25)
+- New performance checks, information only: compression, caching, oversized images, heavy scripts, repeated API calls and development builds.
+- `framework: performance` or `perf-<check>` alone runs only performance; with other names it runs both. CLI shortcut: `perf <check|all> <url>`.
+- Performance reports list what was checked. A performance-only certificate is titled "Performance Check" and says security was not checked.
+
+## 1.2.0 (2026-12-25)
+- `framework` is required and there is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list.
+- The `compliance` input and `--compliance` flag are removed; name the areas in `framework`.
+- New `disable-checks` setting switches a check off, and the report says which were off.
+- A warning when a site uses Salesforce, SAP Fiori or AI that was not named.
+- One report: pick the issues and download PDF, HTML, Markdown or JSON, full or summary. The separate executive report is removed.
+- Reports say when a scan was signed in. Signed in, a page that answers 403 is an "access refused" warning, not a critical; 401 still fails.
+- One entry per problem in every check, with each page list printed once.
+- A crawl tries top-level pages first, then the page types with the most addresses.
+
+## 1.1.1 (2026-12-24)
+- One entry per problem on noisy sites, a readable appendix, fewer false alarms.
+
+## 1.1.0 (2026-12-24)
+- Executive report, grouped findings, plainer evidence, fewer false alarms.
+
+## 1.0.3 (2026-12-24)
+- More secret rules, four exposure checks, fewer false alarms.
+
+## 1.0.2 (2026-12-23)
+- The private-network guard also covers redirects and WebSockets.
+
+## 1.0.1 (2026-12-20)
+- A slow session-state read at the end of a scan no longer fails the whole scan.
+
+## 1.0.0 (2026-12-19)
+- First release.
