@@ -1,5 +1,8 @@
 # Change log
 
+## Unreleased
+- README: a sample report, certificate and screenshot from a demo site with planted problems.
+
 ## 1.5.0 (2026-12-26)
 - Run Bydor without cloning it: `npx github:prvzconsulting/bydor#v1 <url> --framework web`. A missing Chromium is downloaded on the first run.
 - `--version`.

@@ -2,6 +2,12 @@
 
 An outside-in, black-box **Security & Production Readiness release gate**, delivered as a zero-Docker GitHub Action and CLI (Node.js 22+ and Playwright). Point it at a live URL. It sends no telemetry. It contacts your target, any login page or webhook you configure, and the GitHub API for PR comments; the browser also loads the third-party assets your page embeds.
 
+## Sample report
+
+[![Bydor report for a demo site: FAIL, with 3 critical issues and 4 warnings](examples/sample-report.png)](examples/sample-report.md)
+
+This is the report for a small demo site with problems planted on purpose ([test-fixture/server.ts](test-fixture/server.ts)). Read it [here on GitHub](examples/sample-report.md), see the [PDF certificate](examples/sample-certificate.pdf), or download the [HTML report](examples/sample-report.html) and open it in a browser.
+
 ## What it checks
 
 - **What the browser should not have:** [source maps, libraries with published holes, personal details in the page, trackers that ignore the US opt-out signal](#exposure-checks).
