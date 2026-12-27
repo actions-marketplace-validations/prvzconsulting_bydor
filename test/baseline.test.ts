@@ -40,6 +40,20 @@ test('baseline: a new preview host and a rebuilt file name are not new problems'
   assert.deepEqual(states(again), ['secrets/openai-key:still-present:1']);
 });
 
+test('baseline: an API finding reads the same whether the run loaded one page or several', () => {
+  // With several pages the merge step writes "this page" where a single page quotes the address.
+  const api = (what: string, urls: string[]) => finding('api/cache-or-nosniff', 'warning', [what], urls, 'api-qa');
+  const one = [`${HOST}/api/chat`], two = [`${HOST}/api/chat`, `${HOST}/api/me`];
+  for (const [urls, single, several] of [[one, `Missing on: ${one[0]}`, 'Missing on: this page'], [two, `Missing on: ${two.join(', ')}`, 'Missing on: this page, this page']] as const) {
+    for (const [saved, now] of [[single, several], [several, single]]) {
+      const again = compareWithBaseline(scanOf([api(now, [...urls])]), toBaseline(scanOf([api(saved, [...urls])])));
+      assert.equal(again.findings[0].baseline, 'known', `${saved} -> ${now}`);
+    }
+  }
+  const moved = compareWithBaseline(scanOf([api(`Missing on: ${HOST}/api/other`, one)]), toBaseline(scanOf([api(`Missing on: ${one[0]}`, one)])));
+  assert.equal(moved.findings[0].baseline, 'new', 'an address that is not its own still counts');
+});
+
 test('baseline: an extra place, a swapped place, a new rule and a worse severity are new', () => {
   const base = toBaseline(scanOf([finding('secrets/openai-key', 'critical', ['a in /one.js'])]));
   const extra = compareWithBaseline(scanOf([finding('secrets/openai-key', 'critical', ['a in /one.js', 'b in /two.js'])]), base);
@@ -147,10 +161,10 @@ test('baseline: on a pull request it is read from the target branch, never from 
 });
 
 test('baseline: build hashes, generated class names and measurements do not change a place', () => {
-  const same = (a: string, b: string) => assert.equal(cleanPlace(a, '*', []), cleanPlace(b, '*', []), `${a} / ${b}`);
+  const same = (a: string, b: string) => assert.equal(cleanPlace(a, [], []), cleanPlace(b, [], []), `${a} / ${b}`);
   same('/assets/index-DiwrgTda.js — 120 KB', '/assets/index-b7Kq0pLm.js — 133 KB');
   same('/_next/static/V1aBcD/_buildManifest.js', '/_next/static/zz9XyQ/_buildManifest.js');
   same('div.css-1a2b3c > a', 'div.css-9z8y7x > a');
-  assert.notEqual(cleanPlace('/js/order-controller.js', '*', []), cleanPlace('/js/admin-controller.js', '*', []));
-  assert.notEqual(cleanPlace('500 GET /api/a', '*', []), cleanPlace('502 GET /api/a', '*', []));
+  assert.notEqual(cleanPlace('/js/order-controller.js', [], []), cleanPlace('/js/admin-controller.js', [], []));
+  assert.notEqual(cleanPlace('500 GET /api/a', [], []), cleanPlace('502 GET /api/a', [], []));
 });

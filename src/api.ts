@@ -22,11 +22,15 @@ export interface ScanConfig {
   targetUrl: string;
   /** Pages to scan by following same-origin links. Default 1. */
   maxPages?: number;
+  /** Addresses of the same site to scan after the target, all of them. */
+  pages?: string[];
   /** Headers sent to the target origin only (preview tokens and the like). */
   headers?: Record<string, string>;
   basicAuth?: { username: string; password: string } | string;
   /** Sign in first. Either a Playwright storage-state file or a login form. */
   auth?: AuthOptions;
+  /** A second user's storage-state file. With `auth`, checks that they cannot read what the first user saw. */
+  secondAuth?: { storageStatePath: string };
   /** Required: `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. */
   framework: string;
   /** Comma list of check names to switch off for this scan. */
@@ -75,6 +79,8 @@ export interface ScanReport {
   ignoredCount: number;
   findings: ReportFinding[];
   baseline?: ScanResult['baseline'];
+  /** Buttons and forms seen and not used, page by page. */
+  notClicked?: ScanResult['notClicked'];
   /** What to save if this run is chosen as the baseline. */
   baselineFile?: Baseline;
   pageSelection?: string;
@@ -111,6 +117,7 @@ export function buildReport(result: ScanResult, scannedAt = new Date()): ScanRep
     schemaVersion: SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
     pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
     ...(result.baseline ? { baseline: result.baseline } : {}),
+    ...(result.notClicked ? { notClicked: result.notClicked } : {}),
   };
 }
 
@@ -133,8 +140,10 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     basicAuth: typeof config.basicAuth === 'string' ? parseBasicAuth(config.basicAuth) : config.basicAuth,
     config: bydor,
     maxPages: parseMaxPages(config.maxPages === undefined ? undefined : String(config.maxPages)),
+    pages: config.pages,
     openapi: config.openapi,
     auth: config.auth,
+    secondAuth: config.secondAuth,
     frameworks: parseFramework(config.framework),
     disabledChecks: parseDisabledChecks(config.disableChecks),
     blockPrivateNetworks: config.blockPrivateNetworks,

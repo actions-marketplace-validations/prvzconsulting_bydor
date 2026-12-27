@@ -2,6 +2,12 @@
 
 An outside-in, black-box **Security & Production Readiness release gate**, delivered as a zero-Docker GitHub Action and CLI (Node.js 22+ and Playwright). Point it at a live URL. It sends no telemetry. It contacts your target, any login page or webhook you configure, and the GitHub API for PR comments; the browser also loads the third-party assets your page embeds.
 
+## Sample report
+
+[![Bydor report for a demo site: FAIL, with 3 critical issues and 4 warnings](examples/sample-report.png)](examples/sample-report.md)
+
+This is the report for a small demo site with problems planted on purpose ([test-fixture/server.ts](test-fixture/server.ts)). Read it [here on GitHub](examples/sample-report.md), see the [PDF certificate](examples/sample-certificate.pdf), or download the [HTML report](examples/sample-report.html) and open it in a browser.
+
 ## What it checks
 
 - **What the browser should not have:** [source maps, libraries with published holes, personal details in the page, trackers that ignore the US opt-out signal](#exposure-checks).
@@ -16,6 +22,14 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 - **AI / LLM integrations:** with `framework: ai`, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene)).
 - **Performance:** with `framework: performance`, missing compression and caching, oversized images, heavy scripts, repeated API calls and development builds ([details](#performance)).
 - **SAP Fiori / SAPUI5:** with `framework: fiori`, unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene)).
+
+## What is not tested: buttons and forms
+
+Bydor follows links and never clicks a button or sends a form, because that could change data. Every report lists what that left untested, by name and page, for example:
+
+> **/checkout** Buttons (2): “Pay”, “Decline”. Forms (1): “Finance”.
+
+If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
 
 ## Secret detection
 
@@ -104,9 +118,13 @@ In the GitHub Action, put the same names in `framework`:
     pdf-report: bydor-certificate.pdf    # optional
 ```
 
+Or run it once from your own computer, with nothing to clone (Node.js 22+ and git):
+
 ```bash
-npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf --open
+npx github:prvzconsulting/bydor#v1 https://preview.example.com --framework web --max-pages 10 --pdf --open
 ```
+
+The first run downloads Chromium (a few hundred MB). On Linux, if the browser will not start, install its system libraries with `npx playwright@1.66.1 install-deps chromium`. From a clone of this repository, use `npm run test:local --` in place of `npx github:prvzconsulting/bydor#v1`.
 
 ## Fail only on new problems (baseline)
 
@@ -321,7 +339,7 @@ const report = await runScan({ targetUrl: 'https://example.com', framework: 'web
 // report.verdict: 'pass' | 'attention' | 'fail'; report.plainSummary; report.findings[]
 ```
 
-Every finding, across Core, Salesforce, SAP Fiori and AI, carries `plainSummary` (one or two sentences for a non-engineer), `howToFix` (ordered steps), `fixSnippet` (`{ language, code }` to start from) and `area`. `verify:coverage` fails if any finding ID has no specific guidance, so a new detector cannot ship without it. `scanFailureReport(url, message)` turns a scan that could not run into the same shape. The CLI writes the same report with `--report-json <file>`.
+Every finding, across Core, Salesforce, SAP Fiori and AI, carries `plainSummary` (one or two sentences for a non-engineer), `howToFix` (ordered steps), `fixSnippet` (`{ language, code }` to start from) and `area`. `verify:coverage` fails if any finding ID has no specific guidance, so a new detector cannot ship without it. `runScan` also takes `pages` (addresses to scan after the target) and, with `auth`, `secondAuth` for the [two-account check](#two-accounts-can-one-user-see-anothers-data); the report's `notClicked` lists the buttons and forms that were not used. `scanFailureReport(url, message)` turns a scan that could not run into the same shape. The CLI writes the same report with `--report-json <file>`.
 
 - `blockPrivateNetworks: true` (CLI `--block-private-networks`) refuses a target that resolves to a loopback, private, link-local (cloud metadata) or reserved address, and refuses every connection to one during the scan, redirects and WebSockets included. The browser is sent through a local proxy that connects to the address it checked, so DNS rebinding does not get around it. Because of that proxy, a system or corporate proxy is not used while the option is on. Turn it on for any scan a stranger can start, and as a second layer run the scanner somewhere with no route to your internal ranges. It is off by default because the CLI is usually pointed at staging and local servers.
 - `fast: true` (CLI `--fast`) scans the desktop viewport only and gives every wait for a stalled request or spinner a 5 second ceiling. It is for development, not for the release check.
@@ -351,7 +369,18 @@ A few checks (HSTS on https, third-party trackers, CORS with secrets, payment mi
 
 When there are more links than the limit, pages are chosen by **page type**, so hundreds of articles do not use it all up. Addresses with the same pattern are one type (`/quote/*`, `/markets/article/*`): an ID, a code or a headline counts as `*`, as do ten or more different names under one section. One page of each type found is scanned before a second of any. Top-level pages go first, then the types with the most addresses, then the one found first, so the same links give the same pages. The report says how many of the types found were covered. Pages of one type can still differ.
 
-The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered. A screen such as `#/orders` or `#SalesOrder-display` can be scanned by giving its full address as the URL.
+The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered: [list them yourself](#listing-the-addresses-yourself).
+
+### Listing the addresses yourself
+
+For screens that no link leads to, name them. Every listed address is scanned, after the start address, in the order given:
+
+```bash
+npm run test:local -- https://app.example.com --framework web --page /orders/101 --page "#/invoices"
+npm run test:local -- https://app.example.com --framework web --pages-file pages.txt   # one address per line
+```
+
+In the GitHub Action, set `pages`, one address per line. Addresses must be on the same site as the target; sign-out, delete and file addresses are refused. After `#`, only a screen name is kept (`#/orders`), never a token. No links are followed unless `max-pages` is larger than the list. An address that cannot be scanned is reported, never skipped silently.
 
 ## PDF QA sign-off certificate
 
@@ -384,6 +413,30 @@ Action inputs: `auth-state`, or `login-url`, `login-username`, `login-password`.
 Bydor redacts the password, cookie values and stored tokens from logs and reports. Reports can still contain other text from private pages, so share them accordingly. The crawler follows links while signed in, so scan staging, or an account that cannot change anything.
 
 A report of a signed-in scan says **Scanned signed in**. A page that answers 403 to the signed-in account is reported as *access refused* (a warning): that page was not checked, which is correct if the account should not open it. A 401 still fails, because the session did not count.
+
+## Two accounts: can one user see another's data?
+
+Give Bydor saved sessions for **two ordinary users of the same kind**, each with a few records of their own:
+
+```bash
+npx playwright codegen --save-storage=user-a.json https://app.example.com/login
+npx playwright codegen --save-storage=user-b.json https://app.example.com/login
+npm run test:local -- https://app.example.com --framework web --auth-state user-a.json --second-auth-state user-b.json --max-pages 10
+```
+
+In the GitHub Action, set `auth-state` and `second-auth-state`. The files hold live sessions: never commit them.
+
+**What it does.** It notes the addresses user A's pages ask for that name a record (`/api/orders/101`), browses separately as user B, and retries the ones B's own pages never asked for, once signed out and once as B. An address is reported (`access/other-user-data`, warning) when a visitor is refused but B receives A's personal details or the identical record. Only GET requests are sent, and no value from either account is printed, only patterns such as `/api/orders/{id}`.
+
+**What it cannot see.**
+- Data fetched with POST, which includes GraphQL and Salesforce Aura requests.
+- Records whose address carries no ID, and APIs on another host than the site.
+- Records that open only when something is clicked: Bydor follows links and never clicks. If such a screen has its own address, list it with `--page`.
+- Records on pages that were not scanned: raise `--max-pages`.
+- Whether B is *meant* to see the record. Teams that share records will see them listed, and records on pages B did not visit can look private. That is why it is a warning: it fails the gate only with `--fail-on warning`.
+- Changing or deleting another user's data: it never tries.
+
+If it cannot show that B is really signed in, or has nothing to try, it says **not tested** instead of passing.
 
 ## Slack, Microsoft Teams and JSON alerts
 

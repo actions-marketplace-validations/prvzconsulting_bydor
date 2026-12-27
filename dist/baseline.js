@@ -55,7 +55,7 @@ const VERSION = 1;
 const SITE = '*';
 const bydorVersion = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 const PAGE_HEADER_RULES = new Set(['headers/exposed-sourcemap', 'headers/private-data-in-page']);
-const siteWide = (rule) => /^(?:cors|api)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
+const siteWide = (rule) => /^(?:cors|api|access)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
 /** Desktop and phone results of one layout problem are one rule. */
 const ruleOf = (id) => id.replace(/^(layout\/.+)-(?:desktop|mobile)$/, '$1');
 const rank = (s) => (s === 'critical' ? 2 : s === 'warning' ? 1 : 0);
@@ -83,11 +83,11 @@ function pagePath(url, origins) {
     return withoutOrigins((0, listed_1.stableText)(url), origins) || '/';
 }
 /** What changes from one build or visit to the next, taken out before a place is hashed. */
-function cleanPlace(what, page, origins) {
+function cleanPlace(what, own, origins) {
     let text = what;
     // A finding seen on several pages says "this page" where one seen on a single page quotes the address.
-    if (page !== SITE)
-        text = text.replace(new RegExp(`${escapeRe(page)}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
+    for (const url of own)
+        text = text.replace(new RegExp(`${escapeRe(url)}(?=['"\\s),;]|\\.(?:\\s|$)|$)`, 'g'), 'this page');
     return withoutOrigins((0, listed_1.stableText)(text), origins)
         // Build folders and build hashes in file names: app-DiwrgTda.js, main.3f9a2b1c.css.
         .replace(/(\/_next\/static\/)(?!chunks\/|css\/|media\/)[^/\s]+\//g, '$1…/')
@@ -107,8 +107,9 @@ function unitsOf(f, result, origins) {
     return places.flatMap((place) => {
         const urls = place.pages?.length ? place.pages : f.routes?.length ? f.routes : [result.targetUrl];
         return urls.map((url) => {
-            const page = siteWide(rule) ? SITE : pagePath(url, origins);
-            return { page, hash: hashOf(cleanPlace(place.what, siteWide(rule) ? SITE : url, origins)), what: place.what };
+            // A site-wide problem quotes the addresses it was seen at, such as an API's, so all of them are its own.
+            const site = siteWide(rule);
+            return { page: site ? SITE : pagePath(url, origins), hash: hashOf(cleanPlace(place.what, site ? urls : [url], origins)), what: place.what };
         });
     });
 }

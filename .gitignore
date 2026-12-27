@@ -13,3 +13,6 @@ bydor-*.pdf
 ground-truth*.json
 
 scripts/verify/.results/
+
+# The sample certificate linked from the README
+!examples/sample-certificate.pdf

@@ -35,6 +35,7 @@ import { buildJsonPayload, buildSlackPayload, buildTeamsPayload } from '../../sr
 import { refreshedSessionSecrets, runScan } from '../../src/scanner';
 import type { ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
+import { session, twoUsersServer } from '../../test-fixture/two-users';
 import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
 import { config, FAST, main, runCli, runSuite, scan, scanRoutes, serve, serveRoutes, tempDir, type Handler, type Scenario, suiteFrameworks } from './lib';
 
@@ -57,6 +58,9 @@ const scenarios: Scenario[] = [
       const { result, fixture } = await scanRoutes(badSite(), '/', { maxPages: 4 });
       r.equal('maxPages: 4 scans exactly four pages, though more are linked', result.pages.length, 4, ['feature:crawl']);
       r.check('the crawler never leaves the site (an off-site link was on the page)', result.pages.every((p) => p.startsWith(`http://127.0.0.1:${new URL(fixture.origin).port}/`)) && !result.findings.some((f) => /offsite\.verify\.invalid/.test(JSON.stringify(f))), result.pages.join(', '), ['feature:crawl']);
+      r.check('the report names the buttons and forms it did not use', /Not tested: buttons and forms/.test(renderMarkdown(result, 'critical')) && !!result.notClicked?.length, JSON.stringify(result.notClicked ?? []), ['feature:not-clicked']);
+      const listed = (await scanRoutes(badSite(), '/', { pages: ['/?screen=1'] })).result;
+      r.check('a listed address is scanned after the start address', listed.pages.length === 2 && /listed for this scan/.test(listed.pageSelection ?? ''), listed.pages.join(', '), ['feature:page-list']);
       r.check('no check crashed', !result.findings.some((f) => /check-error/.test(f.id)), result.findings.filter((f) => /check-error/.test(f.id)).map((f) => f.detail).join('; '));
       // headers
       r.has(result, 'headers/csp-missing', 'warning'); r.has(result, 'headers/xfo-missing', 'warning');
@@ -403,6 +407,48 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: 'two-accounts',
+    describe: 'a second signed-in user is handed the first one\'s records, or is refused them',
+    async run(r) {
+      const dir = tempDir('access');
+      const started = async (fixed: boolean) => {
+        const server = twoUsersServer({ fixed });
+        const methods: string[] = [];
+        server.on('request', (req) => methods.push(req.method ?? ''));
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const save = (who: 'alice' | 'bob') => { const file = path.join(dir, `${who}.json`); fs.writeFileSync(file, JSON.stringify(session(who, origin))); return file; };
+        return { server, methods, origin, alice: save('alice'), bob: save('bob') };
+      };
+      try {
+        const leaky = await started(false);
+        try {
+          const found = await scan(leaky.origin, { auth: { storageStatePath: leaky.alice }, secondAuth: { storageStatePath: leaky.bob }, maxPages: 3 });
+          r.has(found, 'access/other-user-data', 'warning', '(three leaking addresses)');
+          const places = found.findings.find((f) => f.id === 'access/other-user-data')?.detail ?? '';
+          r.check('the unchecked order, note and profile are each listed', ['/api/orders/{id}', '/api/notes/{id}', '/profile/{id}'].every((p) => places.includes(p)), places, ['feature:two-accounts']);
+          r.check('the checked invoice and the shared product are not', !/invoices|products|articles|shops/.test(places), places, ['feature:two-accounts']);
+          r.check('neither account’s email is reported', !/(alice|bob)@example/.test(everything(found)), 'an email is in the output', ['feature:redaction']);
+          r.check('only GET requests reached the app', leaky.methods.every((m) => m === 'GET'), leaky.methods.join(), ['feature:read-only']);
+
+          const cli = await runCli([`${leaky.origin}/`, '--framework', 'web', '--auth-state', leaky.alice, '--second-auth-state', leaky.bob, '--fail-on', 'warning']);
+          r.check('--second-auth-state runs the check from the command line', cli.code === 1 && /access\/other-user-data/.test(cli.stdout), cli.stdout.slice(0, 200) + cli.stderr.slice(0, 200), ['feature:two-accounts']);
+          const alone = await runCli([`${leaky.origin}/`, '--framework', 'web', '--second-auth-state', leaky.bob]);
+          r.check('a second session without a first is an error', alone.code === 2 && /second user needs a first/i.test(alone.stderr), alone.stderr.slice(0, 160), ['feature:two-accounts']);
+
+          const twice = await scan(leaky.origin, { auth: { storageStatePath: leaky.alice }, secondAuth: { storageStatePath: leaky.alice } });
+          r.has(twice, 'access/not-tested', 'info', '(the same user twice)');
+        } finally { leaky.server.close(); }
+        const safe = await started(true);
+        try {
+          const passed = await scan(safe.origin, { auth: { storageStatePath: safe.alice }, secondAuth: { storageStatePath: safe.bob }, maxPages: 3 });
+          r.has(passed, 'access/ok', 'pass', '(every record checks its owner)');
+          r.check('and nothing is reported as handed over', !passed.findings.some((f) => f.id === 'access/other-user-data'), 'a leak was reported');
+        } finally { safe.server.close(); }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'resilience',
     slow: true,
     describe: 'a stalled image, a never-ending POST, a never-ending document and an unreachable host never hang or crash the scan',
@@ -737,7 +783,7 @@ const scenarios: Scenario[] = [
         r.excludes('--compliance none skips WCAG', lax.stdout, /a11y\/wcag/, ['feature:compliance-flag']);
 
         const help = await runCli(['--help']);
-        r.check('--help prints usage and exits 0', help.code === 0 && /Usage: npm run test:local/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
+        r.check('--help prints usage and exits 0', help.code === 0 && /Usage: bydor <url>/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
         const noArgs = await runCli([]);
         r.equal('no URL exits 2', noArgs.code, 2);
         const badFlag = await runCli([`${site.origin}/`, '--framework', 'web', '--fail-on', 'nonsense']);

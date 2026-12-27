@@ -1,5 +1,19 @@
 # Change log
 
+## 1.6.0 (2026-12-26)
+- List the addresses to scan: `--page` (repeatable), `--pages-file`, Action input `pages`. Screens after `#` are scanned separately.
+- Reports list, page by page, the buttons and forms Bydor saw and did not click or send (`notClicked` in JSON). This never changes the result.
+- Two-account check: `--second-auth-state` (Action input `second-auth-state`) reports records that a second signed-in user can read but should not (`access/other-user-data`, warning). Read-only.
+- README: a sample report, certificate and screenshot from a demo site with planted problems.
+
+## 1.5.0 (2026-12-26)
+- Run Bydor without cloning it: `npx github:prvzconsulting/bydor#v1 <url> --framework web`. A missing Chromium is downloaded on the first run.
+- `--version`.
+- Vulnerable-library data refreshed.
+
+## 1.4.1 (2026-12-26)
+- Baseline: CORS, API and header findings that quote an address now match when one run loads one page and another loads several.
+
 ## 1.4.0 (2026-12-26)
 - Fail only on new problems: `--save-baseline` saves a run, `--baseline` judges later runs against it (Action inputs `save-baseline`, `baseline`).
 - On pull requests the baseline is read from the target branch.

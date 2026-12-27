@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
@@ -7,6 +8,7 @@ import { compareWithBaseline, DEFAULT_BASELINE, loadBaseline, writeBaseline } fr
 import { baselineLines } from './baseline-text';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
+import { ensureBrowser } from './browser';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
 import { PERF_CHECKS } from './types';
@@ -15,8 +17,8 @@ import { evaluate, renderMarkdown } from './reporter';
 import { runScan } from './scanner';
 import { buildReport } from './api';
 
-const USAGE = `Usage: npm run test:local -- <url> [options]
-       npm run test:local -- perf <check> <url> [options]
+const USAGE = `Usage: bydor <url> --framework web [options]
+       bydor perf <check> <url> [options]
 
   perf <check>           Performance only, no security checks. <check>: all | compression | caching | images |
                          scripts | repeated-calls | dev-build, or a comma list. Information only.
@@ -25,7 +27,10 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --auth user:pass       HTTP Basic Auth
   --fail-on <level>      critical (default) | warning | none
   --max-pages <n>        Pages to scan by following same-origin links (default 1)
+  --page <address>       Also scan this address of the site (repeat for more). All listed ones are scanned
+  --pages-file <file>    Addresses to scan, one per line
   --auth-state <path>    Playwright storageState JSON to scan behind a login
+  --second-auth-state <path>  A second user's session: checks they cannot read what the first one saw
   --login-url <url>      Form login page (or BYDOR_LOGIN_URL)
   --username <value>     Form login username (or BYDOR_USERNAME)
   --password <value>     Form login password (prefer BYDOR_PASSWORD: flags end up in shell history)
@@ -49,6 +54,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --open                 Write bydor-report.html (unless --html path given) and open it in the default browser
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
   -h, --help
+  -v, --version
 Exit code: 0 pass, 1 gate failed, 2 error.`;
 
 /** `perf <check|all> <url>` is short for `<url> --framework perf-<check>`. */
@@ -76,6 +82,15 @@ function normalizeArgv(argv: string[]): string[] {
   return out;
 }
 
+/** One address per line. A line starting with "# " is a comment; "#/orders" is a screen. */
+function readPages(file: string): string[] {
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { throw new Error(`Could not read the pages file "${file}".`); }
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^#(?:\s|$)/.test(l));
+  if (!lines.length) throw new Error(`The pages file "${file}" lists no address.`);
+  return lines;
+}
+
 function openInBrowser(file: string): void {
   const abs = path.resolve(file);
   const cmd = process.platform === 'win32' ? `start "" "${abs}"` : process.platform === 'darwin' ? `open "${abs}"` : `xdg-open "${abs}"`;
@@ -95,10 +110,13 @@ async function main(): Promise<number> {
       html: { type: 'string' },
       pdf: { type: 'string' },
       'max-pages': { type: 'string' },
+      page: { type: 'string', multiple: true },
+      'pages-file': { type: 'string' },
       openapi: { type: 'string' },
       framework: { type: 'string' },
       'disable-checks': { type: 'string' },
       'auth-state': { type: 'string' },
+      'second-auth-state': { type: 'string' },
       fast: { type: 'boolean' },
       'block-private-networks': { type: 'boolean' },
       'report-json': { type: 'string' },
@@ -115,8 +133,13 @@ async function main(): Promise<number> {
       'slack-on': { type: 'string' },
       open: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
     },
   });
+  if (values.version) {
+    console.log((require('../package.json') as { version: string }).version);
+    return 0;
+  }
   if (values.help || positionals.length === 0) {
     console.log(USAGE);
     return values.help ? 0 : 2;
@@ -130,7 +153,9 @@ async function main(): Promise<number> {
     errors.forEach((e) => console.error(`[bydor] ${e}`));
   };
   const targetUrl = parseTargetUrl(positionals[0]);
-  const scanned = await runScan({
+  const config: Parameters<typeof runScan>[0] = {
+    pages: [...(values.page ?? []), ...(values['pages-file'] ? readPages(values['pages-file']) : [])],
+    secondAuth: values['second-auth-state'] ? { storageStatePath: values['second-auth-state'] } : undefined,
     targetUrl,
     openapi: values.openapi,
     extraHeaders: parseHeaders(values.headers),
@@ -143,7 +168,8 @@ async function main(): Promise<number> {
     config: loadConfig(values.config as string),
     log: (m) => console.error(`[bydor] ${m}`),
     auth: resolveAuth({ authState: values['auth-state'], loginUrl: values['login-url'], username: values.username, password: values.password }),
-  }).catch(async (e) => {
+  };
+  const scanned = await ensureBrowser((m) => console.error(`[bydor] ${m}`)).then(() => runScan(config)).catch(async (e) => {
     await notify(scanFailureResult(targetUrl, (e as Error).message));
     throw e;
   });

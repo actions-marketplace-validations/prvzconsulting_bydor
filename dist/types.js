@@ -8,6 +8,7 @@ exports.CATEGORIES = {
     cors: { group: 'Security', label: 'CORS & API data', summary: 'CORS/API' },
     dom: { group: 'Security', label: 'DOM & XSS', summary: 'DOM/XSS' },
     api: { group: 'Security', label: 'API QA', summary: 'API QA' },
+    access: { group: 'Security', label: "Other users' data", summary: 'Access' },
     layout: { group: 'QA', label: 'Layout & runtime', summary: 'Layout/Runtime' },
     pci: { group: 'Compliance', label: 'PCI-DSS checkout hygiene', summary: 'PCI-DSS' },
     hipaa: { group: 'Compliance', label: 'HIPAA portal hygiene', summary: 'HIPAA' },
@@ -26,4 +27,4 @@ exports.PERF_CHECKS = ['compression', 'caching', 'images', 'scripts', 'repeated-
 exports.FRAMEWORKS = ['web', 'salesforce', 'fiori', 'ai', 'hipaa', 'pci', 'gdpr', 'wcag', 'performance', ...exports.PERF_CHECKS.map((c) => `perf-${c}`)];
 /** The names that switch a single check off. */
 exports.CHECK_NAMES = ['secrets', 'dom-security', 'source-maps', 'libraries', 'page-data', 'payment-hygiene', 'hipaa-hygiene', 'privacy-a11y',
-    'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa', 'performance'];
+    'fiori-hygiene', 'salesforce-hygiene', 'ai-hygiene', 'wcag', 'layout', 'headers', 'cors', 'api-qa', 'access', 'performance'];

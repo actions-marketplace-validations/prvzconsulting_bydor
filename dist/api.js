@@ -52,6 +52,7 @@ function buildReport(result, scannedAt = new Date()) {
         schemaVersion: exports.SCAN_REPORT_VERSION, targetUrl: result.targetUrl, scannedAt: scannedAt.toISOString(), durationMs: result.durationMs,
         pages: result.pages, verdict, counts, frameworksDetected, plainSummary, ignoredCount: result.ignoredCount, findings, pageSelection: result.pageSelection, signedIn: result.signedIn, performanceChecked: result.performanceChecked, performanceOnly: result.performanceOnly,
         ...(result.baseline ? { baseline: result.baseline } : {}),
+        ...(result.notClicked ? { notClicked: result.notClicked } : {}),
     };
 }
 /** The report to show when a scan could not run at all. */
@@ -72,8 +73,10 @@ async function runScan(config) {
         basicAuth: typeof config.basicAuth === 'string' ? (0, options_1.parseBasicAuth)(config.basicAuth) : config.basicAuth,
         config: bydor,
         maxPages: (0, options_1.parseMaxPages)(config.maxPages === undefined ? undefined : String(config.maxPages)),
+        pages: config.pages,
         openapi: config.openapi,
         auth: config.auth,
+        secondAuth: config.secondAuth,
         frameworks: (0, options_1.parseFramework)(config.framework),
         disabledChecks: (0, options_1.parseDisabledChecks)(config.disableChecks),
         blockPrivateNetworks: config.blockPrivateNetworks,

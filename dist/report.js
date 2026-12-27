@@ -13,6 +13,7 @@ const node_crypto_1 = require("node:crypto");
 const secrets_1 = require("./checks/secrets");
 const baseline_text_1 = require("./baseline-text");
 const reporter_1 = require("./reporter");
+const untested_1 = require("./untested");
 const types_1 = require("./types");
 const phi_mask_1 = require("./utils/phi-mask");
 const titles_1 = require("./utils/titles");
@@ -84,6 +85,9 @@ function renderReportMarkdown(input, failOn, choice = {}) {
     const passed = chosen.filter((x) => x.severity === 'pass');
     if (passed.length)
         out.push('', '## Passed', ...passed.map((i) => `- ${text(i.title)}`));
+    const untested = (0, untested_1.untestedPages)(result, (u) => (0, reporter_1.routeLabel)(u, result.targetUrl));
+    if (untested.length)
+        out.push('', `## ${untested_1.NOT_TESTED_TITLE}`, untested_1.NOT_TESTED_NOTE, '', ...untested.map((u) => `- ${text(u.where)}: ${text((0, untested_1.untestedText)(u))}`));
     return `${out.join('\n')}\n`;
 }
 function buildReportJson(input, failOn, choice = {}) {
@@ -95,6 +99,7 @@ function buildReportJson(input, failOn, choice = {}) {
         baseline: result.baseline,
         counts: { critical: v.critical, warning: v.warning, info: v.info, pass: v.pass }, pages: result.pages,
         selection: { included, total, note: omitted },
+        notClicked: result.notClicked,
         pageSelection: result.pageSelection,
         signedIn: result.signedIn,
         performanceChecked: result.performanceChecked,

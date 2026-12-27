@@ -44,6 +44,7 @@ const github = __importStar(require("@actions/github"));
 const secrets_1 = require("./checks/secrets");
 const baseline_text_1 = require("./baseline-text");
 const phi_mask_1 = require("./utils/phi-mask");
+const untested_1 = require("./untested");
 const types_1 = require("./types");
 exports.MARKER = '<!-- bydor-report -->';
 const ICON = { critical: '🔴 Critical', warning: '🟡 Warning', info: '🔵 Info', pass: '🟢 Pass' };
@@ -79,7 +80,8 @@ function routeList(f, target, max = 3) {
 exports.INFO_NOTE = 'Info items are for you to check. Some are only possible problems that Bydor cannot confirm. They never change the result.';
 // GitHub rejects comments over 65536 characters.
 const MAX_CELL = 600;
-const MAX_ROWS_CHARS = 60_000;
+const MAX_ROWS_CHARS = 56_000;
+const MAX_UNTESTED_CHARS = 4_000;
 function renderMarkdown(input, failOn) {
     // Whatever a check produced, patient identifiers and card numbers never reach a PR comment or job summary.
     const result = (0, phi_mask_1.maskResult)(input);
@@ -93,6 +95,10 @@ function renderMarkdown(input, failOn) {
         .map((f) => `| ${tag(f)}${ICON[f.severity]} | ${types_1.CATEGORIES[f.category].group} · ${types_1.CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
     let size = 0;
     const shown = rows.filter((r) => (size += r.length + 1) <= MAX_ROWS_CHARS);
+    let listed = 0;
+    const untested = (0, untested_1.untestedPages)(result, (u) => routeLabel(u, result.targetUrl)).map((p) => `- \`${p.where.replace(/`/g, '')}\`: ${inert((0, untested_1.untestedText)(p).replace(/`/g, ''))}`);
+    // Kept short of GitHub's comment limit; the HTML report has every name.
+    const untestedShown = untested.filter((l) => (listed += l.length + 1) <= MAX_UNTESTED_CHARS);
     if (shown.length < rows.length)
         shown.push(`| … | | ${rows.length - shown.length} more row(s) omitted; see the HTML report | | |`);
     return [
@@ -115,6 +121,11 @@ function renderMarkdown(input, failOn) {
         '|---|---|---|---|---|',
         ...shown,
         '',
+        ...(untested.length ? [
+            `<details><summary>${untested_1.NOT_TESTED_TITLE}</summary>`, '', untested_1.NOT_TESTED_NOTE, '', ...untestedShown,
+            ...(untestedShown.length < untested.length ? [`- ${untested.length - untestedShown.length} more page(s): see the HTML report`] : []),
+            '', '</details>', '',
+        ] : []),
         `<sub>Bydor v1 · scanned in ${(result.durationMs / 1000).toFixed(1)}s · black-box, self-contained, no telemetry. Allowlist findings via \`.bydor.json\` (\`ignoreRules\`, \`ignorePatterns\`).</sub>`,
         '',
         `<sub>${exports.EARLY_ADOPTER_NOTE} · [Contact us](${exports.CONTACT_URL})</sub>`,

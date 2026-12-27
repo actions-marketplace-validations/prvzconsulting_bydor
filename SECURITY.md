@@ -16,7 +16,7 @@ Security fixes go to the latest release (`v1`). Older tags are not patched.
 - Ways a scan could send data it should not, write to a target, or reach private networks (see `--block-private-networks`).
 - Findings that print a secret, ID, email, field value or prompt text.
 
-Bydor is designed to be read-only: GET requests plus one fixed GraphQL-introspection POST, and it never sends prompts to AI endpoints or tests whether a key is live. A report that shows otherwise is a bug we want to hear about.
+Bydor is designed to be read-only: GET requests plus one fixed GraphQL-introspection POST, and it never sends prompts to AI endpoints or tests whether a key is live. It never clicks or submits anything on a scanned page, apart from a login form you give it. The two-account check, which runs only when you give it two sessions, retries with GET addresses the first user's own pages requested, and prints no value from either account. A report that shows otherwise is a bug we want to hear about.
 
 ## Known limits (not vulnerabilities)
 
@@ -25,4 +25,4 @@ Bydor is designed to be read-only: GET requests plus one fixed GraphQL-introspec
 
 ## Using Bydor safely
 
-Only scan sites you own or are authorised to test. Treat `--auth-state` files and credentials passed to the Action as secrets.
+Only scan sites you own or are authorised to test. Treat `--auth-state` and `--second-auth-state` files and credentials passed to the Action as secrets.

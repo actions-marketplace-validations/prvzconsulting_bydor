@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { redactUrl } from './checks/secrets';
 import { baselineLines, STATE_LABEL, statementOf } from './baseline-text';
 import { evaluate, INFO_NOTE, routeLabel } from './reporter';
+import { NOT_TESTED_NOTE, NOT_TESTED_TITLE, untestedPages, untestedText } from './untested';
 import { CATEGORIES, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 import { maskResult, maskSensitive } from './utils/phi-mask';
 import { problemTitle } from './utils/titles';
@@ -87,6 +88,8 @@ export function renderReportMarkdown(input: ScanResult, failOn: FailOn, choice: 
   }
   const passed = chosen.filter((x) => x.severity === 'pass');
   if (passed.length) out.push('', '## Passed', ...passed.map((i) => `- ${text(i.title)}`));
+  const untested = untestedPages(result, (u) => routeLabel(u, result.targetUrl));
+  if (untested.length) out.push('', `## ${NOT_TESTED_TITLE}`, NOT_TESTED_NOTE, '', ...untested.map((u) => `- ${text(u.where)}: ${text(untestedText(u))}`));
   return `${out.join('\n')}\n`;
 }
 
@@ -99,6 +102,7 @@ export function buildReportJson(input: ScanResult, failOn: FailOn, choice: Repor
     baseline: result.baseline,
     counts: { critical: v.critical, warning: v.warning, info: v.info, pass: v.pass }, pages: result.pages,
     selection: { included, total, note: omitted },
+    notClicked: result.notClicked,
     pageSelection: result.pageSelection,
     signedIn: result.signedIn,
     performanceChecked: result.performanceChecked,

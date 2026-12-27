@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.Frontier = exports.isUnsafeUrl = void 0;
 exports.routeKey = routeKey;
 exports.crawlableLink = crawlableLink;
+exports.listedPages = listedPages;
 exports.sameSite = sameSite;
 exports.pageTypes = pageTypes;
 exports.extractLinks = extractLinks;
@@ -54,6 +55,35 @@ function crawlableLink(href, origin, base = origin) {
     u.hash = '';
     return u.toString();
 }
+// A screen name after #, such as #/orders or #SalesOrder-display. Anything else there may be a sign-in token.
+const SCREEN = /^#!?\/?[\w.~-]+(?:\/[\w.~-]*)*$/;
+/**
+ * The addresses a user listed, ready to scan in the order given. One that cannot be scanned stops the run before it starts,
+ * so a typing mistake is never mistaken for a clean page.
+ */
+function listedPages(target, list) {
+    const origin = new URL(target).origin;
+    const out = new Set();
+    for (const entry of list.map((l) => l.trim()).filter(Boolean)) {
+        const bad = (why) => new Error(`Cannot scan the listed address "${entry.split(/[?#]/)[0]}": ${why}.`);
+        let u;
+        try {
+            u = new URL(entry.startsWith('#') ? `${new URL(target).pathname}${entry}` : entry, target);
+        }
+        catch {
+            throw bad('it is not a valid address');
+        }
+        if (u.origin !== origin)
+            throw bad(`it is not on ${origin}`);
+        const plain = crawlableLink(u.toString(), origin);
+        if (!plain)
+            throw bad('it would sign out or delete something, or it is a file download');
+        const screen = SCREEN.test(u.hash) ? u.hash : '';
+        out.add(plain + screen);
+    }
+    out.delete(target);
+    return [...out];
+}
 /** True when two URLs belong to the same site, allowing http->https and apex<->www redirects. */
 function sameSite(a, b) {
     const host = (s) => { const u = new URL(s); return `${u.hostname.replace(/^www\./, '')}:${u.port}`; };
@@ -90,6 +120,7 @@ class Frontier {
     seen = new Set();
     queue = [];
     taken = [];
+    first = [];
     constructor(entry) {
         this.seen.add(routeKey(entry));
         this.queue.push(entry);
@@ -103,7 +134,20 @@ class Frontier {
             this.queue.push(url);
         }
     }
+    /** Addresses the user listed: scanned first, in the order given. */
+    list(urls) {
+        for (const url of urls) {
+            this.seen.add(routeKey(url));
+            this.first.push(url);
+        }
+    }
     next() {
+        // The entry page is always first.
+        if (this.taken.length && this.first.length) {
+            const url = this.first.shift();
+            this.taken.push(url);
+            return url;
+        }
         const types = pageTypes([...this.taken, ...this.queue]);
         const scanned = new Map();
         for (const type of types.slice(0, this.taken.length))
