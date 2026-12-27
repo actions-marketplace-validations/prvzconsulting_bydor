@@ -1,5 +1,10 @@
 # Change log
 
+## 1.5.0 (2026-12-26)
+- Run Bydor without cloning it: `npx github:prvzconsulting/bydor#v1 <url> --framework web`. A missing Chromium is downloaded on the first run.
+- `--version`.
+- Vulnerable-library data refreshed.
+
 ## 1.4.1 (2026-12-26)
 - Baseline: CORS, API and header findings that quote an address now match when one run loads one page and another loads several.
 

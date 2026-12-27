@@ -28,6 +28,8 @@ npm run test:local -- https://staging.example.com --framework web --auth user:pa
 Exit codes: `0` pass, `1` gate failed, `2` error. The fixture is expected to **fail** the gate (critical findings).
 You can also exercise the compiled action entrypoint: `$env:'INPUT_TARGET-URL'` is awkward in PowerShell, so use bash: `env "INPUT_TARGET-URL=http://localhost:3000" "INPUT_FRAMEWORK=web" node dist/index.js`.
 
+The built command is `node dist/cli.js <url> --framework web`, which is what `npx` runs.
+
 `--framework` is required (see the README). Switch a single check off with `--disable-checks secrets,cors`.
 
 ## 4. Pull request check

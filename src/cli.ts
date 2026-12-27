@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
@@ -7,6 +8,7 @@ import { compareWithBaseline, DEFAULT_BASELINE, loadBaseline, writeBaseline } fr
 import { baselineLines } from './baseline-text';
 import { loadConfig } from './config';
 import { resolveAuth } from './auth';
+import { ensureBrowser } from './browser';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
 import { PERF_CHECKS } from './types';
@@ -15,8 +17,8 @@ import { evaluate, renderMarkdown } from './reporter';
 import { runScan } from './scanner';
 import { buildReport } from './api';
 
-const USAGE = `Usage: npm run test:local -- <url> [options]
-       npm run test:local -- perf <check> <url> [options]
+const USAGE = `Usage: bydor <url> --framework web [options]
+       bydor perf <check> <url> [options]
 
   perf <check>           Performance only, no security checks. <check>: all | compression | caching | images |
                          scripts | repeated-calls | dev-build, or a comma list. Information only.
@@ -49,6 +51,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --open                 Write bydor-report.html (unless --html path given) and open it in the default browser
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
   -h, --help
+  -v, --version
 Exit code: 0 pass, 1 gate failed, 2 error.`;
 
 /** `perf <check|all> <url>` is short for `<url> --framework perf-<check>`. */
@@ -115,8 +118,13 @@ async function main(): Promise<number> {
       'slack-on': { type: 'string' },
       open: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
     },
   });
+  if (values.version) {
+    console.log((require('../package.json') as { version: string }).version);
+    return 0;
+  }
   if (values.help || positionals.length === 0) {
     console.log(USAGE);
     return values.help ? 0 : 2;
@@ -130,7 +138,7 @@ async function main(): Promise<number> {
     errors.forEach((e) => console.error(`[bydor] ${e}`));
   };
   const targetUrl = parseTargetUrl(positionals[0]);
-  const scanned = await runScan({
+  const config: Parameters<typeof runScan>[0] = {
     targetUrl,
     openapi: values.openapi,
     extraHeaders: parseHeaders(values.headers),
@@ -143,7 +151,8 @@ async function main(): Promise<number> {
     config: loadConfig(values.config as string),
     log: (m) => console.error(`[bydor] ${m}`),
     auth: resolveAuth({ authState: values['auth-state'], loginUrl: values['login-url'], username: values.username, password: values.password }),
-  }).catch(async (e) => {
+  };
+  const scanned = await ensureBrowser((m) => console.error(`[bydor] ${m}`)).then(() => runScan(config)).catch(async (e) => {
     await notify(scanFailureResult(targetUrl, (e as Error).message));
     throw e;
   });

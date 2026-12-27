@@ -1,12 +1,19 @@
 {
   "name": "bydor",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Bydor: outside-in, black-box Security & Production Readiness release gate (GitHub Action).",
   "private": true,
   "license": "MIT",
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "bydor": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "data"
+  ],
   "scripts": {
     "build": "tsc",
     "test": "tsx --test test/*.test.ts",

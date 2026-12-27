@@ -737,7 +737,7 @@ const scenarios: Scenario[] = [
         r.excludes('--compliance none skips WCAG', lax.stdout, /a11y\/wcag/, ['feature:compliance-flag']);
 
         const help = await runCli(['--help']);
-        r.check('--help prints usage and exits 0', help.code === 0 && /Usage: npm run test:local/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
+        r.check('--help prints usage and exits 0', help.code === 0 && /Usage: bydor <url>/.test(help.stdout), help.stdout.slice(0, 80), ['feature:cli-help']);
         const noArgs = await runCli([]);
         r.equal('no URL exits 2', noArgs.code, 2);
         const badFlag = await runCli([`${site.origin}/`, '--framework', 'web', '--fail-on', 'nonsense']);

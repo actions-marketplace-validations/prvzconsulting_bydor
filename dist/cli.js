@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -42,6 +43,7 @@ const baseline_1 = require("./baseline");
 const baseline_text_1 = require("./baseline-text");
 const config_1 = require("./config");
 const auth_1 = require("./auth");
+const browser_1 = require("./browser");
 const webhook_reporter_1 = require("./webhook-reporter");
 const pdf_reporter_1 = require("./pdf-reporter");
 const types_1 = require("./types");
@@ -49,8 +51,8 @@ const options_1 = require("./options");
 const reporter_1 = require("./reporter");
 const scanner_1 = require("./scanner");
 const api_1 = require("./api");
-const USAGE = `Usage: npm run test:local -- <url> [options]
-       npm run test:local -- perf <check> <url> [options]
+const USAGE = `Usage: bydor <url> --framework web [options]
+       bydor perf <check> <url> [options]
 
   perf <check>           Performance only, no security checks. <check>: all | compression | caching | images |
                          scripts | repeated-calls | dev-build, or a comma list. Information only.
@@ -83,6 +85,7 @@ const USAGE = `Usage: npm run test:local -- <url> [options]
   --open                 Write bydor-report.html (unless --html path given) and open it in the default browser
   --pdf [path]           Write a PDF sign-off certificate (default bydor-certificate.pdf)
   -h, --help
+  -v, --version
 Exit code: 0 pass, 1 gate failed, 2 error.`;
 /** `perf <check|all> <url>` is short for `<url> --framework perf-<check>`. */
 function perfCommand(argv) {
@@ -148,8 +151,13 @@ async function main() {
             'slack-on': { type: 'string' },
             open: { type: 'boolean' },
             help: { type: 'boolean', short: 'h' },
+            version: { type: 'boolean', short: 'v' },
         },
     });
+    if (values.version) {
+        console.log(require('../package.json').version);
+        return 0;
+    }
     if (values.help || positionals.length === 0) {
         console.log(USAGE);
         return values.help ? 0 : 2;
@@ -164,7 +172,7 @@ async function main() {
         errors.forEach((e) => console.error(`[bydor] ${e}`));
     };
     const targetUrl = (0, options_1.parseTargetUrl)(positionals[0]);
-    const scanned = await (0, scanner_1.runScan)({
+    const config = {
         targetUrl,
         openapi: values.openapi,
         extraHeaders: (0, options_1.parseHeaders)(values.headers),
@@ -177,7 +185,8 @@ async function main() {
         config: (0, config_1.loadConfig)(values.config),
         log: (m) => console.error(`[bydor] ${m}`),
         auth: (0, auth_1.resolveAuth)({ authState: values['auth-state'], loginUrl: values['login-url'], username: values.username, password: values.password }),
-    }).catch(async (e) => {
+    };
+    const scanned = await (0, browser_1.ensureBrowser)((m) => console.error(`[bydor] ${m}`)).then(() => (0, scanner_1.runScan)(config)).catch(async (e) => {
         await notify((0, webhook_reporter_1.scanFailureResult)(targetUrl, e.message));
         throw e;
     });

@@ -104,9 +104,13 @@ In the GitHub Action, put the same names in `framework`:
     pdf-report: bydor-certificate.pdf    # optional
 ```
 
+Or run it once from your own computer, with nothing to clone (Node.js 22+ and git):
+
 ```bash
-npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf --open
+npx github:prvzconsulting/bydor#v1 https://preview.example.com --framework web --max-pages 10 --pdf --open
 ```
+
+The first run downloads Chromium (a few hundred MB). On Linux, if the browser will not start, install its system libraries with `npx playwright@1.66.1 install-deps chromium`. From a clone of this repository, use `npm run test:local --` in place of `npx github:prvzconsulting/bydor#v1`.
 
 ## Fail only on new problems (baseline)
 
