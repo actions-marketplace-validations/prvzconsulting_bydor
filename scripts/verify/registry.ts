@@ -12,6 +12,7 @@ export const FINDING_IDS: string[] = [
   ...group('cors', ['wildcard-credentials', 'reflected-origin-credentials', 'unauth-secrets', 'unauth-pii', 'ok', 'none', 'unreachable']),
   ...group('dom', ['url-to-sink', 'untrusted-script-or-iframe', 'insecure-postmessage', 'javascript-href', 'vulnerable-library', 'ok', 'not-analyzed']),
   ...group('secrets', ['stripe-secret-key', 'aws-access-key', 'github-token', 'anthropic-key', 'openai-key', 'database-uri', 'private-key', 'supabase-service-role', 'huggingface-token', 'replicate-token', 'groq-key', 'xai-key', 'slack-token', 'slack-webhook', 'sendgrid-key', 'gitlab-token', 'npm-token', 'shopify-token', 'supabase-secret-key', 'twilio-api-key', 'google-oauth-secret', 'mailgun-key', 'possible-secret', 'url-query-leak', 'console-leak', 'none']),
+  ...group('access', ['other-user-data', 'ok', 'not-tested']),
   ...group('api', ['cache-or-nosniff', 'graphql-introspection', 'not-tested', 'ok', 'sensitive-field-leak', 'spec-mismatch', 'unauth-endpoint']),
   ...both('layout', ['overflow', 'obscured', 'broken-images', 'http-5xx', 'console-errors', 'ok', 'unmeasured']),
   ...group('layout', ['access-refused', 'main-status', 'broken-link', 'page-unreachable']),
@@ -35,7 +36,7 @@ export const FEATURES: string[] = [
   'feature:report-markdown', 'feature:report-html', 'feature:report-pdf', 'feature:report-json', 'feature:webhooks',
   'feature:cli', 'feature:cli-output', 'feature:cli-html', 'feature:cli-pdf', 'feature:cli-help', 'feature:cli-validation', 'feature:cli-headers', 'feature:cli-basic-auth',
   'feature:exit-code', 'feature:fail-on', 'feature:config-allowlist',
-  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json', 'feature:session-state-timeout', 'feature:performance-only', 'feature:baseline',
+  'feature:ai-detection', 'feature:ai-stream-guard', 'feature:scan-report', 'feature:ssrf-guard', 'feature:fast-mode', 'feature:cli-report-json', 'feature:session-state-timeout', 'feature:performance-only', 'feature:baseline', 'feature:two-accounts', 'feature:not-clicked', 'feature:page-list',
 ];
 
 /** IDs that need something a local harness cannot provide. Each is still unit-tested in `npm test`. */

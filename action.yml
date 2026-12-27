@@ -44,6 +44,9 @@ inputs:
     description: 'Pages to scan by following same-origin links from target-url (1-200).'
     required: false
     default: '1'
+  pages:
+    description: 'Addresses of the same site to scan as well, one per line. All of them are scanned.'
+    required: false
   pdf-report:
     description: 'Path for a PDF QA sign-off certificate (relative to the workspace). Empty disables it.'
     required: false
@@ -63,6 +66,9 @@ inputs:
     description: 'Path to a Playwright storageState JSON file, to scan behind a login.'
     required: false
     default: ''
+  second-auth-state:
+    description: 'A second user''s saved session file. With auth-state or form login, checks that this user cannot read what the first one saw.'
+    required: false
   login-url:
     description: 'Form login page. Needs login-username and login-password.'
     required: false
@@ -158,6 +164,7 @@ runs:
         INPUT_CONFIG-PATH: ${{ inputs.config-path }}
         INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
         INPUT_MAX-PAGES: ${{ inputs.max-pages }}
+        INPUT_PAGES: ${{ inputs.pages }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE-BASELINE: ${{ inputs.save-baseline }}
         INPUT_CONFIRM-FIXED: ${{ inputs.confirm-fixed }}
@@ -166,6 +173,7 @@ runs:
         INPUT_FRAMEWORK: ${{ inputs.framework }}
         INPUT_DISABLE-CHECKS: ${{ inputs.disable-checks }}
         INPUT_AUTH-STATE: ${{ inputs.auth-state }}
+        INPUT_SECOND-AUTH-STATE: ${{ inputs.second-auth-state }}
         INPUT_LOGIN-URL: ${{ inputs.login-url }}
         INPUT_LOGIN-USERNAME: ${{ inputs.login-username }}
         INPUT_LOGIN-PASSWORD: ${{ inputs.login-password }}

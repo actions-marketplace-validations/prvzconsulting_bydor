@@ -29,7 +29,7 @@ export interface Baseline {
 const bydorVersion = (): string => (JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version;
 
 const PAGE_HEADER_RULES = new Set(['headers/exposed-sourcemap', 'headers/private-data-in-page']);
-const siteWide = (rule: string) => /^(?:cors|api)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
+const siteWide = (rule: string) => /^(?:cors|api|access)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
 /** Desktop and phone results of one layout problem are one rule. */
 const ruleOf = (id: string) => id.replace(/^(layout\/.+)-(?:desktop|mobile)$/, '$1');
 const rank = (s: Severity) => (s === 'critical' ? 2 : s === 'warning' ? 1 : 0);

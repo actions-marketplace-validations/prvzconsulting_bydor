@@ -19,6 +19,14 @@
 | 🟢 Pass | Security · Headers/Exposure | Passed header/exposure checks<br><sub>`headers/ok`</sub> | X-Frame-Options, X-Content-Type-Options, Referrer-Policy | — |
 | 🟢 Pass | QA · Layout/Runtime | Layout OK at desktop 1440x900<br><sub>`layout/ok-desktop`</sub> | No overflow, obscured controls, broken images, 5xx or console errors. | — |
 
-<sub>Bydor v1 · scanned in 1.2s · black-box, self-contained, no telemetry. Allowlist findings via `.bydor.json` (`ignoreRules`, `ignorePatterns`).</sub>
+<details><summary>Not tested: buttons and forms</summary>
+
+Bydor did not click any button or send any form, because that could change data or lead away from the page. What happens after them was not checked. If one opens a screen with its own address, scan that address. Cards, rows and other clickable things that are not marked up as buttons are not listed.
+
+- `/`: Buttons (1): “Buy now - this button is 640px wide and overflows on mobile”.
+
+</details>
+
+<sub>Bydor v1 · scanned in 1.8s · black-box, self-contained, no telemetry. Allowlist findings via `.bydor.json` (`ignoreRules`, `ignorePatterns`).</sub>
 
 <sub>Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list · [Contact us](mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta)</sub>

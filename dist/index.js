@@ -83,6 +83,8 @@ async function main() {
         });
         return (0, scanner_1.runScan)({
             openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, auth,
+            pages: core.getMultilineInput('pages'),
+            secondAuth: core.getInput('second-auth-state') ? { storageStatePath: core.getInput('second-auth-state') } : undefined,
             frameworks: (0, options_1.parseFramework)(core.getInput('framework')),
             disabledChecks: (0, options_1.parseDisabledChecks)(core.getInput('disable-checks')),
             log: (m) => core.info(m),

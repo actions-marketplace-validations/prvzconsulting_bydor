@@ -3,7 +3,10 @@ import { type BydorConfig, type CapturedRequest, type CapturedResponse, type Che
 import { mergeFindings } from './merge';
 import { applyConfig } from './config';
 import { authSecrets, hasVisiblePasswordField, loadStorageState, performLogin, scrub, type AuthOptions, type StorageState } from './auth';
-import { extractLinks, Frontier, sameSite } from './crawler';
+import { extractLinks, Frontier, listedPages, sameSite } from './crawler';
+import { MAX_PAGES_LIMIT } from './options';
+import { collectControls, pageControls } from './untested';
+import { accessNotTested, checkOtherUsersData, recordPattern } from './checks/access';
 import { checkSecrets, redactUrl } from './checks/secrets';
 import { checkHeaders } from './checks/headers';
 import { checkCors } from './checks/cors';
@@ -30,6 +33,9 @@ import { createProber, CREDENTIAL_HEADER } from './utils/probe';
 /** Says how a crawl picked its pages. Keep it true to Frontier in crawler.ts. */
 const pageSelection = (limit: number, types: { covered: number; found: number }) => `Page selection: same-origin links grouped into page types by address pattern and sampled evenly across types in a fixed order (top-level pages first, then the types with the most addresses), up to ${limit} pages; ${types.covered} of ${types.found} page types found were covered. Routes are normalised and de-duplicated; sign-out, delete and cart actions and file downloads are excluded.`;
 
+const listedSelection = (listed: number, limit: number) => `Page selection: the start address and the ${listed} address(es) listed for this scan, in the order given; ${
+  limit > listed + 1 ? `then same-origin links up to ${limit} pages` : 'no links were followed'}.`;
+
 export interface ScanProgress { done: number; max: number; findings: Finding[] }
 
 export interface ScanOptions {
@@ -41,10 +47,14 @@ export interface ScanOptions {
   config: BydorConfig;
   /** Pages to scan, following same-origin links from the entry page. Default 1. */
   maxPages?: number;
+  /** Addresses to scan after the entry page, on the same site. Every one is scanned; `maxPages` only adds followed links beyond them. */
+  pages?: string[];
   /** Path or URL of an OpenAPI 3 / Swagger 2 JSON document. */
   openapi?: string;
   /** Sign in before scanning. */
   auth?: AuthOptions;
+  /** A second user's saved session, to check they cannot read what the first one saw. Needs `auth`. */
+  secondAuth?: { storageStatePath: string };
   log?: (msg: string) => void;
   /** What to check the site as. Basic checks always run; anything else runs only when named here. */
   /** Required from users (CLI, Action, API); only internal callers may leave it out. */
@@ -274,7 +284,10 @@ function scrubFinding(f: Finding, secrets: string[]): Finding {
     items: f.items?.map((i) => ({ what: s(i.what), pages: i.pages?.map(s) })) });
 }
 
-export async function runScan(opts: ScanOptions): Promise<ScanResult> {
+export async function runScan(input: ScanOptions): Promise<ScanResult> {
+  const listed = input.pages?.length ? listedPages(input.targetUrl, input.pages) : [];
+  if (listed.length >= MAX_PAGES_LIMIT) throw new Error(`Too many listed addresses: ${listed.length}. One run scans at most ${MAX_PAGES_LIMIT} pages.`);
+  const opts: ScanOptions = listed.length ? { ...input, pages: listed, maxPages: Math.max(input.maxPages ?? 1, listed.length + 1) } : { ...input, pages: undefined };
   // Filled as credentials become known; applied to everything that leaves this function.
   const secrets = authSecrets(opts.auth?.login?.password ?? opts.basicAuth?.password, []);
   secrets.push(...Object.values(opts.extraHeaders).filter((v) => v.length >= 8));
@@ -306,6 +319,9 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
   const failedChecks = new Set<string>();
   let state: StorageState | undefined = opts.auth?.storageStatePath ? loadStorageState(opts.auth.storageStatePath) : undefined;
   secrets.push(...authSecrets(undefined, [state]));
+  if (opts.secondAuth && !opts.auth) throw new Error('A second user needs a first one: sign in with auth-state or a login form as well.');
+  const secondState = opts.secondAuth ? loadStorageState(opts.secondAuth.storageStatePath) : undefined;
+  secrets.push(...authSecrets(undefined, [secondState]));
   const maxPages = opts.maxPages ?? 1;
   // Fast mode: nothing waits longer than this for a request or spinner that is not finishing.
   const stallMs = opts.fast ? 5_000 : undefined;
@@ -388,9 +404,57 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       }
     }
 
+    const asSecondUser = async (session: StorageState, site: string, firstVisits: Visit[]): Promise<Finding[]> => {
+      const context = await browser.newContext({
+        viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height },
+        httpCredentials: opts.basicAuth ? { ...opts.basicAuth, origin, send: 'always' } : undefined,
+        serviceWorkers: 'block',
+        acceptDownloads: false,
+        storageState: session,
+        proxy: guard && { server: guard.server },
+      }).catch(() => { throw new Error('The second auth state could not be loaded into the browser (check the cookie entries).'); });
+      try {
+        await context.addInitScript('window.__name = window.__name || ((f) => f);');
+        // A start address that names a record would make the second user ask for the first user's record themselves.
+        const start = recordPattern(opts.targetUrl) ? new URL('/', site).toString() : opts.targetUrl;
+        const own = new Frontier(start);
+        const seen: CapturedResponse[] = [];
+        for (let url: string | undefined, used = 0; used < maxPages && (url = own.next()); used++) {
+          const visit = await loadVisit(openPage(context), VIEWPORTS[0], url, opts.targetUrl, used === 0, idleMs).catch((e) => { if (used === 0) throw e; return undefined; });
+          if (!visit) continue;
+          try {
+            if (used === 0 && (await hasVisiblePasswordField(visit.page))) return [accessNotTested('The second session was shown a login form. It may have expired; save it again.')];
+            seen.push(...visit.resources);
+            own.claim(url, visit.page.url());
+            if (maxPages > 1) own.add(await extractLinks(visit.page).catch(() => []), site);
+          } finally {
+            await closeVisit(visit);
+          }
+        }
+        return await checkOtherUsersData({
+          origin: site,
+          first: collectResources(firstVisits),
+          second: { resources: seen, cookieFor: async (url) => (await context.cookies(url)).map((c) => `${c.name}=${c.value}`).join('; ') },
+          probe: prober(site),
+        });
+      } finally {
+        secrets.push(...(await refreshedSessionSecrets([context])));
+        await withTimeout(context.close(), 5_000).catch(() => {});
+      }
+    };
+
     const frontier = new Frontier(opts.targetUrl);
+    const listed = new Set(opts.pages ?? []);
+    frontier.list([...listed]);
+    // A listed address that was not scanned is always said, never dropped.
+    const notScanned = (route: string, why: string) => found.push({
+      id: 'layout/page-unreachable', category: 'layout', severity: 'warning',
+      title: 'Listed address was not scanned', detail: `${route}: ${why}`,
+      remediation: 'Check the address, and that the signed-in user may open it.', location: route, routes: [route],
+    });
     const pages: string[] = [];
     const found: Finding[] = [];
+    const controls: { page: string; screens: Awaited<ReturnType<typeof collectControls>>[] }[] = [];
     const allVisits: Visit[] = [];
     let crawlOrigin = origin;
     // Pages scanned, plus loads wasted on redirects to an already scanned route.
@@ -427,8 +491,20 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
         } else {
           const offSite = !isSameOrigin(final, crawlOrigin);
           const duplicate = !offSite && !frontier.claim(url, final);
+          if (listed.has(url)) {
+            const moved = new URL(final).pathname !== new URL(url).pathname;
+            const why = offSite ? 'it redirected to another site' : duplicate ? 'it redirected to a page already scanned'
+              : opts.auth && moved && (await hasVisiblePasswordField(desktop.page)) ? 'it showed a sign-in form'
+                : !/html/i.test(desktop.mainHeaders['content-type'] ?? '') && desktop.mainStatus < 400 ? 'it is not a web page' : '';
+            if (why) {
+              used++;
+              notScanned(route, why);
+              for (const v of visits) await closeVisit(v);
+              continue;
+            }
+          }
           if (duplicate) used++;
-          if (offSite || duplicate || !/html/i.test(desktop.mainHeaders['content-type'] ?? '')) {
+          if (offSite || duplicate || (!listed.has(url) && !/html/i.test(desktop.mainHeaders['content-type'] ?? ''))) {
           log(`Skipping ${route}: redirected off-site, already scanned, or not an HTML page`);
           for (const v of visits) await closeVisit(v);
           continue;
@@ -449,6 +525,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
         const reason = (e as Error).message;
         for (const v of visits) await closeVisit(v);
         if (isEntry) throw new Error(`Could not load ${opts.targetUrl}: ${reason}`);
+        if (listed.has(url)) { used++; notScanned(route, redactUrl(reason)); continue; }
         if (/download is starting/i.test(reason)) continue;
         used++;
         pages.push(route);
@@ -466,6 +543,8 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       used++;
       pages.push(route);
       log(`Checking ${route}`);
+      // Before the checks, which scroll the page.
+      controls.push({ page: route, screens: await Promise.all(visits.map((v) => collectControls(v.page).catch(() => ({ buttons: [], forms: [] })))) });
       const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
       found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
       if (maxPages > 1) {
@@ -474,6 +553,18 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       for (const v of visits) await closeVisit(v);
       allVisits.push(...visits);
       opts.onPage?.({ done: pages.length, max: maxPages, findings: mergeFindings(applyConfig(found, opts.config).kept.map((f) => scrubFinding(f, secrets)), pages.length) });
+    }
+
+    // The second user browses on their own from the start page, so what their own pages show is known to be theirs or shared.
+    let accessRan = false;
+    if (secondState && !off.has('access') && !performanceOnly) {
+      log('Browsing as the second user');
+      try {
+        found.push(...(await asSecondUser(secondState, crawlOrigin, allVisits)).map((f) => ({ ...f, routes: [pages[0]], location: pages[0] })));
+        accessRan = true;
+      } catch (e) {
+        found.push({ ...accessNotTested(`The second user's pages could not be loaded: ${(e as Error).message}`), routes: [pages[0]], location: pages[0] });
+      }
     }
 
     log('Running origin-wide checks');
@@ -511,9 +602,12 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     // Allowlist first, so ignoring one route does not hide the same issue on another.
     const { kept, ignored } = applyConfig(found, opts.config);
     const suppressed = found.filter((f) => !kept.includes(f)).map((f) => scrubFinding(f, secrets));
-    const checksRun = [...pageChecks, ...SITE_CHECKS.filter(wanted)].map((c) => c.name).filter((n) => !failedChecks.has(n));
-    return { checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: performanceChecked(frameworks) } : {}), targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
-      ...(maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
+    const checksRun = [...pageChecks, ...SITE_CHECKS.filter(wanted)].map((c) => c.name).concat(accessRan ? ['access'] : []).filter((n) => !failedChecks.has(n));
+    const notClicked = controls.map((c) => ({ page: maskSensitive(scrub(c.page, secrets)), ...pageControls(c.screens, (name) => maskSensitive(scrub(name, secrets))) }))
+      .filter((c) => c.buttons.length || c.forms.length);
+
+    return { ...(notClicked.length && !performanceOnly ? { notClicked } : {}), checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: performanceChecked(frameworks) } : {}), targetUrl: maskSensitive(opts.targetUrl), pages: pages.map((p) => maskSensitive(scrub(p, secrets))), findings: mergeFindings(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+      ...(listed.size ? { pageSelection: listedSelection(listed.size, maxPages) } : maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
   } finally {
     signal.removeEventListener('abort', stop);
     await withTimeout(browser.close(), 15_000).catch(() => {});

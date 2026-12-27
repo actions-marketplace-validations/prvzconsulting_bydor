@@ -42,6 +42,30 @@ export function crawlableLink(href: string, origin: string, base = origin): stri
   return u.toString();
 }
 
+// A screen name after #, such as #/orders or #SalesOrder-display. Anything else there may be a sign-in token.
+const SCREEN = /^#!?\/?[\w.~-]+(?:\/[\w.~-]*)*$/;
+
+/**
+ * The addresses a user listed, ready to scan in the order given. One that cannot be scanned stops the run before it starts,
+ * so a typing mistake is never mistaken for a clean page.
+ */
+export function listedPages(target: string, list: string[]): string[] {
+  const origin = new URL(target).origin;
+  const out = new Set<string>();
+  for (const entry of list.map((l) => l.trim()).filter(Boolean)) {
+    const bad = (why: string) => new Error(`Cannot scan the listed address "${entry.split(/[?#]/)[0]}": ${why}.`);
+    let u: URL;
+    try { u = new URL(entry.startsWith('#') ? `${new URL(target).pathname}${entry}` : entry, target); } catch { throw bad('it is not a valid address'); }
+    if (u.origin !== origin) throw bad(`it is not on ${origin}`);
+    const plain = crawlableLink(u.toString(), origin);
+    if (!plain) throw bad('it would sign out or delete something, or it is a file download');
+    const screen = SCREEN.test(u.hash) ? u.hash : '';
+    out.add(plain + screen);
+  }
+  out.delete(target);
+  return [...out];
+}
+
 /** True when two URLs belong to the same site, allowing http->https and apex<->www redirects. */
 export function sameSite(a: string, b: string): boolean {
   const host = (s: string) => { const u = new URL(s); return `${u.hostname.replace(/^www\./, '')}:${u.port}`; };
@@ -81,6 +105,7 @@ export class Frontier {
   private readonly seen = new Set<string>();
   private readonly queue: string[] = [];
   private readonly taken: string[] = [];
+  private readonly first: string[] = [];
 
   constructor(entry: string) {
     this.seen.add(routeKey(entry));
@@ -96,7 +121,21 @@ export class Frontier {
     }
   }
 
+  /** Addresses the user listed: scanned first, in the order given. */
+  list(urls: string[]): void {
+    for (const url of urls) {
+      this.seen.add(routeKey(url));
+      this.first.push(url);
+    }
+  }
+
   next(): string | undefined {
+    // The entry page is always first.
+    if (this.taken.length && this.first.length) {
+      const url = this.first.shift()!;
+      this.taken.push(url);
+      return url;
+    }
     const types = pageTypes([...this.taken, ...this.queue]);
     const scanned = new Map<string, number>();
     for (const type of types.slice(0, this.taken.length)) scanned.set(type, (scanned.get(type) ?? 0) + 1);

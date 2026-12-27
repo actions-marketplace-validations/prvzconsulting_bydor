@@ -23,6 +23,14 @@ This is the report for a small demo site with problems planted on purpose ([test
 - **Performance:** with `framework: performance`, missing compression and caching, oversized images, heavy scripts, repeated API calls and development builds ([details](#performance)).
 - **SAP Fiori / SAPUI5:** with `framework: fiori`, unsafe HTML controls, OData CSRF and `$metadata` exposure, hidden `$batch` failures and launchpad session hygiene ([below](#sap-fiori--sapui5-hygiene)).
 
+## What is not tested: buttons and forms
+
+Bydor follows links and never clicks a button or sends a form, because that could change data. Every report lists what that left untested, by name and page, for example:
+
+> **/checkout** Buttons (2): “Pay”, “Decline”. Forms (1): “Finance”.
+
+If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
+
 ## Secret detection
 
 No scanner can find every secret: a secret is just text, and many keys that look secret are meant to be public. Bydor works at two levels.
@@ -363,6 +371,17 @@ When there are more links than the limit, pages are chosen by **page type**, so 
 
 The crawler makes GET requests only and skips downloads and logout, delete, remove, unsubscribe, cart-change and checkout-create links. URLs that differ only by `utm_*`, `fbclid`, `gclid` or a numeric `page` count as one page. Point it at staging if your site changes data on GET. Pages reachable only through buttons or `#/` hash routing are not discovered. A screen such as `#/orders` or `#SalesOrder-display` can be scanned by giving its full address as the URL.
 
+### Listing the addresses yourself
+
+For screens that no link leads to, name them. Every listed address is scanned, after the start address, in the order given:
+
+```bash
+npm run test:local -- https://app.example.com --framework web --page /orders/101 --page "#/invoices"
+npm run test:local -- https://app.example.com --framework web --pages-file pages.txt   # one address per line
+```
+
+In the GitHub Action, set `pages`, one address per line. Addresses must be on the same site as the target; sign-out, delete and file addresses are refused. After `#`, only a screen name is kept (`#/orders`), never a token. No links are followed unless `max-pages` is larger than the list. An address that cannot be scanned is reported, never skipped silently.
+
 ## PDF QA sign-off certificate
 
 `--pdf [path]` writes an A4 PDF (default `bydor-certificate.pdf`). Page one is the certificate: target, pages scanned, UTC timestamp, Git commit and branch (in CI), PASS/FAIL verdict, severity counts and sign-off lines. The findings follow: for each, the page and element, then one fix. Each finding names every element and page it was seen on, with one fix; problems that need different fixes are separate findings. The HTML report is laid out the same way. The certificate shows FAIL whenever there is a critical finding, even with `fail-on: none`.
@@ -394,6 +413,30 @@ Action inputs: `auth-state`, or `login-url`, `login-username`, `login-password`.
 Bydor redacts the password, cookie values and stored tokens from logs and reports. Reports can still contain other text from private pages, so share them accordingly. The crawler follows links while signed in, so scan staging, or an account that cannot change anything.
 
 A report of a signed-in scan says **Scanned signed in**. A page that answers 403 to the signed-in account is reported as *access refused* (a warning): that page was not checked, which is correct if the account should not open it. A 401 still fails, because the session did not count.
+
+## Two accounts: can one user see another's data?
+
+Give Bydor saved sessions for **two ordinary users of the same kind**, each with a few records of their own:
+
+```bash
+npx playwright codegen --save-storage=user-a.json https://app.example.com/login
+npx playwright codegen --save-storage=user-b.json https://app.example.com/login
+npm run test:local -- https://app.example.com --framework web --auth-state user-a.json --second-auth-state user-b.json --max-pages 10
+```
+
+In the GitHub Action, set `auth-state` and `second-auth-state`. The files hold live sessions: never commit them.
+
+**What it does.** It notes the addresses user A's pages ask for that name a record (`/api/orders/101`), browses separately as user B, and retries the ones B's own pages never asked for, once signed out and once as B. An address is reported (`access/other-user-data`, warning) when a visitor is refused but B receives A's personal details or the identical record. Only GET requests are sent, and no value from either account is printed, only patterns such as `/api/orders/{id}`.
+
+**What it cannot see.**
+- Data fetched with POST, which includes GraphQL and Salesforce Aura requests.
+- Records whose address carries no ID, and APIs on another host than the site.
+- Records that open only when something is clicked: Bydor follows links and never clicks. If such a screen has its own address, list it with `--page`.
+- Records on pages that were not scanned: raise `--max-pages`.
+- Whether B is *meant* to see the record. Teams that share records will see them listed, and records on pages B did not visit can look private. That is why it is a warning: it fails the gate only with `--fail-on warning`.
+- Changing or deleting another user's data: it never tries.
+
+If it cannot show that B is really signed in, or has nothing to try, it says **not tested** instead of passing.
 
 ## Slack, Microsoft Teams and JSON alerts
 

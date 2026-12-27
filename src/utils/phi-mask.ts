@@ -63,4 +63,5 @@ export const maskResult = (result: ScanResult): ScanResult => ({
   targetUrl: maskSensitive(result.targetUrl),
   pages: result.pages.map(maskSensitive),
   findings: result.findings.map(maskFinding),
+  ...(result.notClicked ? { notClicked: result.notClicked.map((p) => ({ page: maskSensitive(p.page), buttons: p.buttons.map(maskSensitive), forms: p.forms.map(maskSensitive) })) } : {}),
 });

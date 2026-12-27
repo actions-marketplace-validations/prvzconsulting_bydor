@@ -61,7 +61,10 @@ const USAGE = `Usage: bydor <url> --framework web [options]
   --auth user:pass       HTTP Basic Auth
   --fail-on <level>      critical (default) | warning | none
   --max-pages <n>        Pages to scan by following same-origin links (default 1)
+  --page <address>       Also scan this address of the site (repeat for more). All listed ones are scanned
+  --pages-file <file>    Addresses to scan, one per line
   --auth-state <path>    Playwright storageState JSON to scan behind a login
+  --second-auth-state <path>  A second user's session: checks they cannot read what the first one saw
   --login-url <url>      Form login page (or BYDOR_LOGIN_URL)
   --username <value>     Form login username (or BYDOR_USERNAME)
   --password <value>     Form login password (prefer BYDOR_PASSWORD: flags end up in shell history)
@@ -112,6 +115,20 @@ function normalizeArgv(argv) {
     }
     return out;
 }
+/** One address per line. A line starting with "# " is a comment; "#/orders" is a screen. */
+function readPages(file) {
+    let text;
+    try {
+        text = fs.readFileSync(file, 'utf8');
+    }
+    catch {
+        throw new Error(`Could not read the pages file "${file}".`);
+    }
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^#(?:\s|$)/.test(l));
+    if (!lines.length)
+        throw new Error(`The pages file "${file}" lists no address.`);
+    return lines;
+}
 function openInBrowser(file) {
     const abs = path.resolve(file);
     const cmd = process.platform === 'win32' ? `start "" "${abs}"` : process.platform === 'darwin' ? `open "${abs}"` : `xdg-open "${abs}"`;
@@ -131,10 +148,13 @@ async function main() {
             html: { type: 'string' },
             pdf: { type: 'string' },
             'max-pages': { type: 'string' },
+            page: { type: 'string', multiple: true },
+            'pages-file': { type: 'string' },
             openapi: { type: 'string' },
             framework: { type: 'string' },
             'disable-checks': { type: 'string' },
             'auth-state': { type: 'string' },
+            'second-auth-state': { type: 'string' },
             fast: { type: 'boolean' },
             'block-private-networks': { type: 'boolean' },
             'report-json': { type: 'string' },
@@ -173,6 +193,8 @@ async function main() {
     };
     const targetUrl = (0, options_1.parseTargetUrl)(positionals[0]);
     const config = {
+        pages: [...(values.page ?? []), ...(values['pages-file'] ? readPages(values['pages-file']) : [])],
+        secondAuth: values['second-auth-state'] ? { storageStatePath: values['second-auth-state'] } : undefined,
         targetUrl,
         openapi: values.openapi,
         extraHeaders: (0, options_1.parseHeaders)(values.headers),

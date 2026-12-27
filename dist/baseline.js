@@ -55,7 +55,7 @@ const VERSION = 1;
 const SITE = '*';
 const bydorVersion = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 const PAGE_HEADER_RULES = new Set(['headers/exposed-sourcemap', 'headers/private-data-in-page']);
-const siteWide = (rule) => /^(?:cors|api)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
+const siteWide = (rule) => /^(?:cors|api|access)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
 /** Desktop and phone results of one layout problem are one rule. */
 const ruleOf = (id) => id.replace(/^(layout\/.+)-(?:desktop|mobile)$/, '$1');
 const rank = (s) => (s === 'critical' ? 2 : s === 'warning' ? 1 : 0);

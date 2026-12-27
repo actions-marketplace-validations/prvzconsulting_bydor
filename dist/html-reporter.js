@@ -6,6 +6,7 @@ const secrets_1 = require("./checks/secrets");
 const baseline_text_1 = require("./baseline-text");
 const phi_mask_1 = require("./utils/phi-mask");
 const report_1 = require("./report");
+const untested_1 = require("./untested");
 const reporter_1 = require("./reporter");
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const LABEL = { critical: 'Critical', warning: 'Warning', info: 'Info', pass: 'Pass' };
@@ -77,6 +78,12 @@ function ranges(numbers) {
         out.push(sorted[i] === from ? `${from}` : `${from}-${sorted[i]}`);
     }
     return out.join(', ');
+}
+function untestedBlock(result) {
+    const rows = (0, untested_1.untestedPages)(result, (u) => (0, reporter_1.routeLabel)(u, result.targetUrl));
+    if (!rows.length)
+        return '';
+    return `<section class="group"><h2 class="gh">${untested_1.NOT_TESTED_TITLE}</h2><p class="scope">${esc(untested_1.NOT_TESTED_NOTE)}</p><ul class="untested">${rows.map((r) => `<li><b>${esc(r.where)}</b> ${esc((0, untested_1.untestedText)(r))}</li>`).join('')}</ul></section>`;
 }
 function generateHtmlReport(input, targetUrl, failOn, options = {}) {
     // The PDF certificate is rendered from this HTML, so masking here covers both.
@@ -178,6 +185,7 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
   h3 { margin:8px 0 6px; font-size:16px; }
   dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 12px; font-size:14px; }
   dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
+  .untested li { margin:4px 0; font-size:13px; word-break:break-word; }
   .pages { font-size:12px; word-break:break-all; columns:2; margin-top:4px; }
   .passed { font-size:12.5px; }
   .tag { padding:1px 8px; border:1px solid var(--line); border-radius:999px; font-size:11px; font-weight:700; margin-right:6px; }
@@ -235,6 +243,7 @@ ${omitted ? `<p class="summary"><b>${esc(omitted)}</b></p>` : ''}
 ${baselineBlock(result)}
 ${cards}
 ${!summary && (numbered || (options.certificate && result.pages.length > 1)) ? `<section class="group"><h2 class="gh">Pages by number <span>(${labels.length})</span></h2><ol class="pages">${labels.map((l) => `<li>${esc(l)}</li>`).join("")}</ol></section>` : ""}
+${untestedBlock(result)}
 <footer>Bydor ran as an outside-in, black-box check against the target URL only. It did not access your source code, repository or infrastructure, and it sends no telemetry or analytics anywhere. This report is a single offline file with no external resources; secrets shown above are redacted.<br>${FOOTER_LINK}</footer>
 </div></body></html>
 `;

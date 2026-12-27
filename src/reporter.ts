@@ -3,6 +3,7 @@ import * as github from '@actions/github';
 import { redactUrl } from './checks/secrets';
 import { baselineLines, STATE_LABEL, statementOf } from './baseline-text';
 import { maskResult, maskSensitive } from './utils/phi-mask';
+import { NOT_TESTED_NOTE, NOT_TESTED_TITLE, untestedPages, untestedText } from './untested';
 import { CATEGORIES, type FailOn, type Finding, type ScanResult, type Severity } from './types';
 
 export const MARKER = '<!-- bydor-report -->';
@@ -57,7 +58,8 @@ export const INFO_NOTE = 'Info items are for you to check. Some are only possibl
 
 // GitHub rejects comments over 65536 characters.
 const MAX_CELL = 600;
-const MAX_ROWS_CHARS = 60_000;
+const MAX_ROWS_CHARS = 56_000;
+const MAX_UNTESTED_CHARS = 4_000;
 
 export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
   // Whatever a check produced, patient identifiers and card numbers never reach a PR comment or job summary.
@@ -72,6 +74,10 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
     .map((f) => `| ${tag(f)}${ICON[f.severity]} | ${CATEGORIES[f.category].group} · ${CATEGORIES[f.category].summary} | ${cell(f.title)}<br><sub>\`${f.id}\`${result.pages.length > 1 ? ` on ${cell(routeList(f, result.targetUrl))}` : ''}</sub> | ${cell(f.detail.length > MAX_CELL ? `${f.detail.slice(0, MAX_CELL)}… (every item is in the HTML and JSON reports)` : f.detail)} | ${cell(f.remediation)} |`);
   let size = 0;
   const shown = rows.filter((r) => (size += r.length + 1) <= MAX_ROWS_CHARS);
+  let listed = 0;
+  const untested = untestedPages(result, (u) => routeLabel(u, result.targetUrl)).map((p) => `- \`${p.where.replace(/`/g, '')}\`: ${inert(untestedText(p).replace(/`/g, ''))}`);
+  // Kept short of GitHub's comment limit; the HTML report has every name.
+  const untestedShown = untested.filter((l) => (listed += l.length + 1) <= MAX_UNTESTED_CHARS);
   if (shown.length < rows.length) shown.push(`| … | | ${rows.length - shown.length} more row(s) omitted; see the HTML report | | |`);
   return [
     MARKER,
@@ -93,6 +99,11 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
     '|---|---|---|---|---|',
     ...shown,
     '',
+    ...(untested.length ? [
+      `<details><summary>${NOT_TESTED_TITLE}</summary>`, '', NOT_TESTED_NOTE, '', ...untestedShown,
+      ...(untestedShown.length < untested.length ? [`- ${untested.length - untestedShown.length} more page(s): see the HTML report`] : []),
+      '', '</details>', '',
+    ] : []),
     `<sub>Bydor v1 · scanned in ${(result.durationMs / 1000).toFixed(1)}s · black-box, self-contained, no telemetry. Allowlist findings via \`.bydor.json\` (\`ignoreRules\`, \`ignorePatterns\`).</sub>`,
     '',
     `<sub>${EARLY_ADOPTER_NOTE} · [Contact us](${CONTACT_URL})</sub>`,

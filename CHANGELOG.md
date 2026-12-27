@@ -1,6 +1,9 @@
 # Change log
 
-## Unreleased
+## 1.6.0 (2026-12-26)
+- List the addresses to scan: `--page` (repeatable), `--pages-file`, Action input `pages`. Screens after `#` are scanned separately.
+- Reports list, page by page, the buttons and forms Bydor saw and did not click or send (`notClicked` in JSON). This never changes the result.
+- Two-account check: `--second-auth-state` (Action input `second-auth-state`) reports records that a second signed-in user can read but should not (`access/other-user-data`, warning). Read-only.
 - README: a sample report, certificate and screenshot from a demo site with planted problems.
 
 ## 1.5.0 (2026-12-26)

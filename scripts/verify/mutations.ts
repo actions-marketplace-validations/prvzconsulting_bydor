@@ -38,6 +38,9 @@ const M = (module: Module, id: string, file: string, find: string, replace: stri
 
 export const MUTANTS: Mutant[] = [
   // ── Core ────────────────────────────────────────────────────────────────────────────────────────
+  M('core', 'access-own-records', 'src/checks/access.ts', 'records.filter((r) => !ownUrls.has', 'records.filter((r) => !new Set<string>().has', ['two-accounts'], 'records both users see must not be reported'),
+  M('core', 'access-public', 'src/checks/access.ts', 'if (!anonymous || same(anonymous, r.body!)) continue; // public', 'if (!anonymous) continue; // public', ['two-accounts'], 'public records must not be reported'),
+  M('core', 'access-leak', 'src/checks/access.ts', 'if (second.status !== 200) continue;', 'if (second.status === 200) continue;', ['two-accounts'], 'a handed-over record must be reported'),
   M('core', 'csp-never-missing', 'src/checks/headers.ts', 'if (!csp) {\n    add(\'csp-missing\'', 'if (false) {\n    add(\'csp-missing\'', ['bad-site'], 'a missing CSP is not reported'),
   M('core', 'hsts-age-ignored', 'src/checks/headers.ts', 'if (age < 15552000)', 'if (age < 1)', ['bad-site', 'context-https'], 'a short HSTS max-age passes'),
   M('core', 'xfo-never-missing', 'src/checks/headers.ts', "if (!h['x-frame-options'] && !/frame-ancestors/i.test(csp ?? ''))", 'if (false)', ['bad-site'], 'clickjacking protection is never reported missing'),
@@ -154,7 +157,7 @@ function makeWorkspace(n: number): string {
   const dir = path.join(WORK, `w${n}`);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of ['src', 'scripts', 'test']) {
+  for (const name of ['src', 'scripts', 'test', 'test-fixture']) {
     fs.cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true, filter: (p) => !p.includes(`${path.sep}.results`) });
   }
   for (const name of ['package.json', 'tsconfig.json']) if (fs.existsSync(path.join(ROOT, name))) fs.copyFileSync(path.join(ROOT, name), path.join(dir, name));
