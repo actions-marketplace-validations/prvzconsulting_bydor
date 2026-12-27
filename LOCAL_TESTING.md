@@ -41,15 +41,20 @@ Notes: PRs from forks get a read-only token, so the comment is skipped with a wa
 ```powershell
 npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf
 ```
-The crawler follows same-origin `<a href>` links, one page at a time. It skips downloads and logout, delete, remove and unsubscribe paths. Routes reachable only through buttons or `#/` hash routing are not discovered. Headers and CORS are checked once for the origin; headers are read from the entry page.
+The crawler follows same-origin `<a href>` links, one page at a time. It skips downloads and logout, delete, remove and unsubscribe paths. Routes reachable only through buttons or `#/` hash routing are not discovered; name them with `--page` (repeatable) or `--pages-file`. Headers and CORS are checked once for the origin; headers are read from the entry page.
+
+## 6. Two users and the "not tested" list
+`test-fixture/two-users.ts` is a small app with two users and planted leaks; `npm test` drives it (`test/access.test.ts`). To check your own app, save two sessions and pass `--auth-state` and `--second-auth-state` (see the README). Every report also lists the buttons and forms that were not clicked.
 
 ## Allowlist
 Copy `.bydor.example.json` to `.bydor.json`. `ignoreRules` match finding ids (`*` globs allowed, e.g. `layout/overflow-*`); `ignorePatterns` are regexes tested against a finding's location/title/detail.
 
 ## What Bydor sends
 - `extra-headers` and `basic-auth` go only to the target origin, never to third-party hosts.
-- With `--max-pages` above 1, GET navigations to linked same-origin pages.
+- With `--max-pages` above 1, GET navigations to linked same-origin pages; with `--page` or `--pages-file`, to each address you list.
+- With `--second-auth-state`: a second browser session loads pages as that user, and addresses the first user's pages asked for are retried with GET, signed out and as the second user.
 - If you configure them: the login page (form login) and your Slack, Teams or JSON webhook URLs (POST).
 - API QA: GET requests to operations in an OpenAPI document (from `--openapi`, or `/openapi.json` / `/swagger.json` on the target), and a GraphQL introspection query (GET, then POST) to `/graphql`.
 - Active GET probes: `/.env`, `/.git/config`, `/swagger.json`, `/openapi.json`, and same-origin `/api/*`/GraphQL endpoints with a fake `Origin` header (CORS test).
+- Nothing is ever clicked or submitted, apart from your own login form.
 - Secrets in reports are redacted (prefix + length) so the PR comment never re-leaks them.
