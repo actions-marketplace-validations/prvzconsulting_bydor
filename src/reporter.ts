@@ -12,6 +12,7 @@ const ICON: Record<Severity, string> = { critical: '馃敶 Critical', warning: '馃
 const ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2, pass: 3 };
 
 export const EARLY_ADOPTER_NOTE = 'Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list';
+export const REPO_URL = 'https://github.com/prvzconsulting/bydor';
 export const CONTACT_URL = 'mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta';
 
 export interface Verdict {
@@ -106,7 +107,7 @@ export function renderMarkdown(input: ScanResult, failOn: FailOn): string {
     ] : []),
     `<sub>Bydor v1 路 scanned in ${(result.durationMs / 1000).toFixed(1)}s 路 black-box, self-contained, no telemetry. Allowlist findings via \`.bydor.json\` (\`ignoreRules\`, \`ignorePatterns\`).</sub>`,
     '',
-    `<sub>${EARLY_ADOPTER_NOTE} 路 [Contact us](${CONTACT_URL})</sub>`,
+    `<sub>${EARLY_ADOPTER_NOTE} 路 [Contact us](${CONTACT_URL}) 路 [Bydor on GitHub](${REPO_URL})</sub>`,
     '',
   ].join('\n');
 }

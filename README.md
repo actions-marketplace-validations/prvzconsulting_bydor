@@ -384,7 +384,7 @@ In the GitHub Action, set `pages`, one address per line. Addresses must be on th
 
 ## PDF QA sign-off certificate
 
-`--pdf [path]` writes an A4 PDF (default `bydor-certificate.pdf`). Page one is the certificate: target, pages scanned, UTC timestamp, Git commit and branch (in CI), PASS/FAIL verdict, severity counts and sign-off lines. The findings follow: for each, the page and element, then one fix. Each finding names every element and page it was seen on, with one fix; problems that need different fixes are separate findings. The HTML report is laid out the same way. The certificate shows FAIL whenever there is a critical finding, even with `fail-on: none`.
+`--pdf [path]` writes an A4 PDF (default `bydor-certificate.pdf`). Page one is the certificate: target, pages scanned, UTC timestamp, Git commit and branch (in CI), the verdict (Blocked or Passed, with the gate drawn down or up), severity counts and sign-off lines. The findings follow: for each, the page and element, then one fix. Each finding names every element and page it was seen on, with one fix; problems that need different fixes are separate findings. The HTML report is laid out the same way. The certificate shows Blocked whenever there is a critical finding, even with `fail-on: none`.
 
 See [LOCAL_TESTING.md](LOCAL_TESTING.md) for more options and allowlisting.
 
