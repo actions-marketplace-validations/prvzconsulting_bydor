@@ -4,7 +4,7 @@ An outside-in, black-box **Security & Production Readiness release gate**, deliv
 
 ## Sample report
 
-[![Bydor report for a demo site: FAIL, with 3 critical issues and 4 warnings](examples/sample-report.png)](examples/sample-report.md)
+[![Bydor report for a demo site: Blocked, with 3 critical issues and 4 warnings](examples/sample-report.png)](examples/sample-report.md)
 
 This is the report for a small demo site with problems planted on purpose ([test-fixture/server.ts](test-fixture/server.ts)). Read it [here on GitHub](examples/sample-report.md), see the [PDF certificate](examples/sample-certificate.pdf), or download the [HTML report](examples/sample-report.html) and open it in a browser.
 
@@ -150,7 +150,7 @@ npm run test:local -- https://preview.example.com --framework web --max-pages 10
 - **The file is yours.** It holds the rule, severity, page path and a short hash for each place, no values, addresses of hosts or page text. Bydor writes it only when asked and never changes or commits it.
 - **What fails** follows `fail-on`, counting only new critical and warning problems. A second problem of the same kind on a page is new, and so is a warning that became critical.
 - **Pull requests** read the file from the target branch, so a pull request cannot add its own problem and pass. Changing the file takes effect once it is merged. This applies to `pull_request` and merge queue events; other events, such as `deployment_status`, read the checked-out file. A pull request can still edit the workflow itself, so protect that with review.
-- **The certificate judges the run on its own.** Known problems that are still there count, so a run can pass the gate while its certificate says FAIL, and it says why.
+- **The certificate judges the run on its own.** Known problems that are still there count, so a run can pass the gate while its certificate says Blocked, and it says why.
 - **Reports** mark findings New or Known, and say of each baseline rule whether it is still present, not found in this scan, or not rechecked (page not scanned, check off, or a page that would not load). "Not found" is not proof of a fix.
 - **Confirming fixes.** `--confirm-fixed "Your Name"` (Action input `confirm-fixed`) prints your statement, marked as not verified by Bydor, only against what was not rechecked.
 - **Public repositories:** anyone can read the file, including which pages have which kind of problem, and a hash of predictable text can be guessed. Fix serious problems rather than recording them.
@@ -193,9 +193,9 @@ For the unauthenticated test, headers in `--headers` whose names look like crede
 
 **Read-only limits.** API QA only sends `GET` to the operations in the document, so authorization on write operations is **not** tested. To check authenticated responses, pass a test credential with `--headers` (Action input `extra-headers`).
 
-## Upgrading from 1.1
+## Upgrading from 1.1 or earlier
 
-The next release changes what runs. Before you take it:
+Version 1.2.0 changed what runs:
 
 - `framework` is **required**. There is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. A workflow without it fails with a message saying so.
 - The `compliance` input and `--compliance` flag are **removed**. Put `hipaa`, `pci`, `gdpr` or `wcag` in `framework`. Before, these ran when a page looked like one they apply to; now they run only when named.
@@ -460,12 +460,12 @@ The GitHub Action, the CLI and the scanner behind them are open source under the
 
 ### Hosted Bydor at bydor.dev — coming soon, with a 6-month free early-access beta
 
-We are building a hosted version of the same scanner for teams that don't want to run a CLI or maintain a workflow. **It is not live yet.** Planned:
+We are building a hosted version of the same scanner for teams that don't want to run a CLI or maintain a workflow. **It is not live yet**; [bydor.dev](https://bydor.dev) is the project's landing page. It will be a paid service. Planned:
 
 - a web page where a non-technical teammate pastes a URL and gets a plain-language report (the `runScan` / `ScanReport` contract in this repository is the foundation)
 - scheduled scans and a history of results over time
 - PDF compliance and sign-off reports you can hand to a client or auditor
 
-Early-access teams and agencies will get the hosted product **free for the first 6 months** once it opens; paid plans would follow after that. Pricing is not set, and nothing here is a commitment until the product is available.
+Early-access teams and agencies will get the hosted product **free for the first 6 months** once it opens; paid plans follow after that. Pricing is not set, and nothing here is a commitment until the product is available.
 
 **Join the early-access list:** [email support@prvzconsulting.com](mailto:support@prvzconsulting.com?subject=Bydor%20hosted%20early%20access) or [open a GitHub Issue](https://github.com/prvzconsulting/bydor/issues/new?title=Bydor%20hosted%20early%20access). Issues are visible to anyone who can see the repository, so use email for anything private.
