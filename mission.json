@@ -1,0 +1,27 @@
+{
+  "parts": [
+    {
+      "id": "indie-developers",
+      "name": "Indie developers",
+      "layer": "people",
+      "planned": false,
+      "links": [
+        "bydor"
+      ]
+    },
+    {
+      "id": "bydor",
+      "name": "Bydor",
+      "layer": "screens",
+      "planned": false,
+      "links": []
+    },
+    {
+      "id": "public-github-version",
+      "name": "Public GitHub version",
+      "layer": "outside",
+      "planned": false,
+      "links": []
+    }
+  ]
+}
