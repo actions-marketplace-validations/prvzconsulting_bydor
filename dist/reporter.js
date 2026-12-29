@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.INFO_NOTE = exports.CONTACT_URL = exports.EARLY_ADOPTER_NOTE = exports.MARKER = void 0;
+exports.INFO_NOTE = exports.CONTACT_URL = exports.REPO_URL = exports.EARLY_ADOPTER_NOTE = exports.MARKER = void 0;
 exports.evaluate = evaluate;
 exports.routeLabel = routeLabel;
 exports.routeList = routeList;
@@ -50,6 +50,7 @@ exports.MARKER = '<!-- bydor-report -->';
 const ICON = { critical: '🔴 Critical', warning: '🟡 Warning', info: '🔵 Info', pass: '🟢 Pass' };
 const ORDER = { critical: 0, warning: 1, info: 2, pass: 3 };
 exports.EARLY_ADOPTER_NOTE = 'Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list';
+exports.REPO_URL = 'https://github.com/prvzconsulting/bydor';
 exports.CONTACT_URL = 'mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta';
 function evaluate(findings, failOn) {
     const critical = findings.filter((f) => f.severity === 'critical').length;
@@ -128,7 +129,7 @@ function renderMarkdown(input, failOn) {
         ] : []),
         `<sub>Bydor v1 · scanned in ${(result.durationMs / 1000).toFixed(1)}s · black-box, self-contained, no telemetry. Allowlist findings via \`.bydor.json\` (\`ignoreRules\`, \`ignorePatterns\`).</sub>`,
         '',
-        `<sub>${exports.EARLY_ADOPTER_NOTE} · [Contact us](${exports.CONTACT_URL})</sub>`,
+        `<sub>${exports.EARLY_ADOPTER_NOTE} · [Contact us](${exports.CONTACT_URL}) · [Bydor on GitHub](${exports.REPO_URL})</sub>`,
         '',
     ].join('\n');
 }

@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { chromium } from 'playwright';
 import { generateHtmlReport } from './html-reporter';
+import { REPO_URL } from './reporter';
+import { pageFooter } from './verdict-mark';
 import type { ReportChoice } from './report';
 import type { FailOn, ScanResult } from './types';
 
@@ -38,7 +40,7 @@ export async function writePdfCertificate(result: ScanResult, failOn: FailOn, fi
     // The report is static, so scripts stay off.
     const page = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
     await page.setContent(generateCertificateHtml(result, failOn, git, choice), { waitUntil: 'load' });
-    await page.pdf({ path: target, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
+    await page.pdf({ path: target, format: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: pageFooter(REPO_URL), margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
   } finally {
     await browser.close();
   }

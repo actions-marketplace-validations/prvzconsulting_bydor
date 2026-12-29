@@ -27,6 +27,6 @@ Bydor did not click any button or send any form, because that could change data 
 
 </details>
 
-<sub>Bydor v1 · scanned in 1.8s · black-box, self-contained, no telemetry. Allowlist findings via `.bydor.json` (`ignoreRules`, `ignorePatterns`).</sub>
+<sub>Bydor v1 · scanned in 1.2s · black-box, self-contained, no telemetry. Allowlist findings via `.bydor.json` (`ignoreRules`, `ignorePatterns`).</sub>
 
-<sub>Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list · [Contact us](mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta)</sub>
+<sub>Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list · [Contact us](mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta) · [Bydor on GitHub](https://github.com/prvzconsulting/bydor)</sub>

@@ -118,8 +118,8 @@ test('baseline: a person\'s statement is printed only where Bydor did not look',
 test('baseline: the certificate judges the run on its own, the gate judges what is new', () => {
   const r = compareWithBaseline(scanOf([key]), toBaseline(scanOf([key])));
   const html = generateHtmlReport(r, r.targetUrl, 'critical', { certificate: {} });
-  assert.ok(html.includes('<div class="stamp FAIL">FAIL</div>'), 'certificate');
-  assert.ok(html.includes('<span class="vbadge PASS">PASS</span>'), 'gate');
+  assert.ok(html.includes('<b>Blocked</b><span>This run is not signed off: known problems remain.</span>'), 'certificate');
+  assert.ok(html.includes('<b>Passed</b><span>Nothing new blocks it, but known problems remain.</span>'), 'gate');
   assert.match(renderMarkdown(r, 'critical'), /PASS \(no new problems; known ones remain\)/);
   assert.equal(buildReportJson(r, 'critical').verdict, 'FAIL');
   assert.equal(buildReportJson(r, 'critical').baseline!.known, 1);

@@ -1,5 +1,9 @@
 # Change log
 
+## Unreleased
+- The HTML report and PDF certificate show the Bydor mark and the verdict as a gate: down and red when Blocked, up and green when Passed.
+- Reports link to the GitHub repository, and every PDF page has a footer with the mark, the link and the page number.
+
 ## 1.6.0 (2026-12-26)
 - List the addresses to scan: `--page` (repeatable), `--pages-file`, Action input `pages`. Screens after `#` are scanned separately.
 - Reports list, page by page, the buttons and forms Bydor saw and did not click or send (`notClicked` in JSON). This never changes the result.

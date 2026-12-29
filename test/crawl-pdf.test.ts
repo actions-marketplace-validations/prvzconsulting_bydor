@@ -111,7 +111,7 @@ const sample: ScanResult = {
 
 test('PDF certificate: header block, honest verdict and redaction', () => {
   const html = generateCertificateHtml(sample, 'none', { sha: 'abc1234', branch: 'main' });
-  for (const s of ['Sign-Off Certificate', 'Pages scanned', 'Timestamp (UTC)', 'abc1234', 'main', 'class="stamp FAIL"', '/pricing']) assert.ok(html.includes(s), s);
+  for (const s of ['Sign-Off Certificate', 'Pages scanned', 'Timestamp (UTC)', 'abc1234', 'main', 'class="gate FAIL"', '/pricing']) assert.ok(html.includes(s), s);
   assert.ok(!html.includes('abc123secretvalue'));
   assert.ok(!html.includes('<b>x</b>'));
   assert.deepEqual(gitInfo({ GITHUB_SHA: 's', GITHUB_HEAD_REF: '', GITHUB_REF_NAME: 'main' }), { sha: 's', branch: 'main' });

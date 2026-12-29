@@ -7,6 +7,7 @@ const baseline_text_1 = require("./baseline-text");
 const phi_mask_1 = require("./utils/phi-mask");
 const report_1 = require("./report");
 const untested_1 = require("./untested");
+const verdict_mark_1 = require("./verdict-mark");
 const reporter_1 = require("./reporter");
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const LABEL = { critical: 'Critical', warning: 'Warning', info: 'Info', pass: 'Pass' };
@@ -31,17 +32,18 @@ function baselineBlock(result) {
   <table class="short base"><thead><tr><th>Baseline rule</th><th>Now</th><th>Places</th><th>Pages</th></tr></thead><tbody>${rows}</tbody></table>` : ''}`;
 }
 const tag = (f) => (f.baseline ? `<span class="tag ${f.baseline}">${f.baseline === 'new' ? 'New' : 'Known'}</span>` : '');
-const FOOTER_LINK = `${reporter_1.EARLY_ADOPTER_NOTE} &middot; <a href="${reporter_1.CONTACT_URL}">support@prvzconsulting.com</a>`;
+const FOOTER_LINK = `${reporter_1.EARLY_ADOPTER_NOTE} &middot; <a href="${reporter_1.CONTACT_URL}">support@prvzconsulting.com</a> &middot; <a href="${reporter_1.REPO_URL}">${reporter_1.REPO_URL.slice(8)}</a>`;
 function certificateBlock(result, target, when, failOn, git, omitted, summary) {
     const v = (0, reporter_1.evaluate)(result.findings, failOn);
     // A sign-off never says PASS over critical findings, whatever the CI threshold is.
     const verdict = v.failedOnMerits || v.critical > 0 ? 'FAIL' : 'PASS';
+    const pane = (0, verdict_mark_1.verdictPane)({ blocked: verdict === 'FAIL', notSignedOff: verdict === 'FAIL' && !v.failed && v.failedOnMerits, remaining: verdict === 'PASS' && v.critical ? 'allowed' : undefined });
     const row = (k, value) => `<tr><th>${k}</th><td>${value}</td></tr>`;
     return `
 <section class="cert">
-  <div class="brand">Bydor</div>
+  <div class="brand">${(0, verdict_mark_1.gateMark)('held', 24)}Bydor</div>
   <h1>${result.performanceOnly ? 'Performance Check' : 'Production Readiness &amp; QA Sign-Off Certificate'}</h1>
-  <div class="stamp ${verdict}">${verdict}</div>${result.performanceOnly ? '\n  <p><b>Security not checked</b></p>' : ''}
+  ${result.performanceOnly ? '<p><b>Security not checked</b></p>' : pane}
   <table>
     ${row('Target URL', esc(target))}
     ${row('Pages scanned', String(result.pages.length))}
@@ -92,6 +94,8 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
     const v = (0, reporter_1.evaluate)(result.findings, failOn);
     const verdict = v.failed ? 'FAIL' : 'PASS';
     const when = new Date();
+    // A performance-only run holds nothing back, so it has no gate to show.
+    const pane = result.performanceOnly ? '' : (0, verdict_mark_1.verdictPane)({ blocked: v.failed, remaining: v.failed ? undefined : v.failedOnMerits ? 'known' : v.critical ? 'allowed' : undefined });
     const labels = result.pages.map((p) => (0, reporter_1.routeLabel)(p, result.targetUrl));
     const numberOf = new Map(labels.map((l, i) => [l, i + 1]));
     const { chosen: entries, omitted } = (0, report_1.chooseIssues)(result, options);
@@ -164,8 +168,7 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
   .actions { text-align:right; flex-shrink:0; }
   .print-btn { background:var(--ink); color:#fff; border:0; border-radius:8px; padding:10px 16px; font:600 14px system-ui,sans-serif; cursor:pointer; }
   .print-btn:hover { background:#1e293b; }
-  .vbadge { display:inline-block; margin-top:10px; padding:4px 14px; border-radius:999px; font-weight:800; letter-spacing:.06em; }
-  .vbadge.PASS { background:var(--greenbg); color:var(--green); } .vbadge.FAIL { background:var(--redbg); color:var(--red); }
+  ${verdict_mark_1.GATE_CSS}
   .cards { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:24px 0 12px; }
   .card { border:1px solid var(--line); border-radius:10px; padding:14px 16px; break-inside:avoid; }
   .card .k { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
@@ -195,7 +198,9 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
   .cert { display:none; }
   @media print {
     .cert { display:block; text-align:center; }
-    .certified header, .certified .cards, .certified > .page > .summary, .certified > .page > .base { display:none; }
+    /* The certificate page already says this, and it would often spill onto a page of its own. */
+    .certified footer { display:none; }
+    .certified header, .certified .cards, .certified > .page > .summary, .certified > .page > .gate, .certified > .page > .base { display:none; }
     body, dl { font-size:12px; } h3 { font-size:13px; margin:4px 0; } .gh { margin:14px 0 6px; font-size:15px; }
     .finding { padding:6px 10px; margin-bottom:6px; } footer { margin-top:14px; }
     .cert h1 { font-size:18px; margin:4px 0 8px; }
@@ -203,8 +208,6 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
     .cert th, .cert td { border:1px solid var(--line); padding:2px 8px; word-break:break-all; }
     .cert th { background:var(--bg); width:32%; }
     .cert .sev { text-align:center; } .cert .sev th { width:25%; } .cert .sev td { font-size:16px; font-weight:800; }
-    .stamp { display:inline-block; border:4px solid; border-radius:10px; padding:2px 24px; font-size:22px; font-weight:800; letter-spacing:.1em; }
-    .stamp.PASS { color:var(--green); background:var(--greenbg); } .stamp.FAIL { color:var(--red); background:var(--redbg); }
     .sign { display:flex; gap:24px; margin-top:24px; } .sign span { flex:1; border-top:1px solid var(--ink); padding-top:4px; font-size:12px; text-align:left; }
     .scope { font-size:11px; color:var(--muted); text-align:left; margin-top:14px; }
     @page { margin:14mm; }
@@ -221,16 +224,16 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
 ${options.certificate ? certificateBlock(result, target, when.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'), failOn, options.certificate, omitted, summary) : ''}
 <header>
   <div>
-    <div class="brand">Bydor &middot; Release Gate</div>
+    <div class="brand">${(0, verdict_mark_1.gateMark)('held', 24)}Bydor &middot; Release Gate</div>
     <h1>Security &amp; Production Readiness Report</h1>
     <div class="meta"><b>Target:</b> ${esc(target)} &middot; <b>Pages scanned:</b> ${result.pages.length}${result.signedIn ? ' &middot; <b>Scanned signed in</b>' : ''}<br>
       <b>Scanned:</b> ${esc(when.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'))} &middot; <b>Duration:</b> ${(result.durationMs / 1000).toFixed(1)}s &middot; <b>Fail on:</b> ${esc(failOn)}${result.performanceChecked ? `<br>${esc(result.performanceChecked)}` : ''}${result.pageSelection ? `<br>${esc(result.pageSelection)}` : ''}</div>
   </div>
   <div class="actions">
-    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button><br>
-    <span class="vbadge ${verdict}">${verdict}</span>
+    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
   </div>
 </header>
+${pane}
 
 <div class="cards">
   <div class="card ${verdict}"><div class="k">Overall verdict</div><div class="n">${verdict}</div></div>

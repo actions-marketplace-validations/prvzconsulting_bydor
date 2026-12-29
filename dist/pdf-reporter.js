@@ -41,6 +41,8 @@ const fs = __importStar(require("node:fs"));
 const path = __importStar(require("node:path"));
 const playwright_1 = require("playwright");
 const html_reporter_1 = require("./html-reporter");
+const reporter_1 = require("./reporter");
+const verdict_mark_1 = require("./verdict-mark");
 /**
  * Git reference of the CI run. Deliberately not read from the local working directory: a consultant
  * scanning a client URL would otherwise print an unrelated commit on the certificate.
@@ -70,7 +72,7 @@ async function writePdfCertificate(result, failOn, file, git, choice) {
         // The report is static, so scripts stay off.
         const page = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
         await page.setContent(generateCertificateHtml(result, failOn, git, choice), { waitUntil: 'load' });
-        await page.pdf({ path: target, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
+        await page.pdf({ path: target, format: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: (0, verdict_mark_1.pageFooter)(reporter_1.REPO_URL), margin: { top: '14mm', bottom: '14mm', left: '14mm', right: '14mm' } });
     }
     finally {
         await browser.close();
