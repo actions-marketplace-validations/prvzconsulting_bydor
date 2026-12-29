@@ -1,4 +1,4 @@
-# Bydor
+# <img src="examples/bydor-mark.svg" width="40" height="40" alt=""> Bydor
 
 An outside-in, black-box **Security & Production Readiness release gate**, delivered as a zero-Docker GitHub Action and CLI (Node.js 22+ and Playwright). Point it at a live URL. It sends no telemetry. It contacts your target, any login page or webhook you configure, and the GitHub API for PR comments; the browser also loads the third-party assets your page embeds.
 
