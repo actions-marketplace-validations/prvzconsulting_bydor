@@ -29,7 +29,7 @@ Bydor follows links and never clicks a button or sends a form, because that coul
 
 > **/checkout** Buttons (2): “Pay”, “Decline”. Forms (1): “Finance”.
 
-If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
+Each one is named once, with the pages it is on. Four or more names that start with the same word are folded into one entry with their number, such as “Upvote …” ×58; the JSON report keeps every name, page by page. If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
 
 ## Secret detection
 
@@ -192,15 +192,6 @@ npm run test:local -- https://staging.example.com --framework web --openapi http
 For the unauthenticated test, headers in `--headers` whose names look like credentials (`Authorization`, `Cookie`, or containing API key, access key, secret, token, session or JWT) are removed. A credential under any other name would still be sent. Form login and `--auth-state` sessions apply to the browser only, not to spec endpoint requests.
 
 **Read-only limits.** API QA only sends `GET` to the operations in the document, so authorization on write operations is **not** tested. To check authenticated responses, pass a test credential with `--headers` (Action input `extra-headers`).
-
-## Upgrading from 1.1 or earlier
-
-Version 1.2.0 changed what runs:
-
-- `framework` is **required**. There is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. A workflow without it fails with a message saying so.
-- The `compliance` input and `--compliance` flag are **removed**. Put `hipaa`, `pci`, `gdpr` or `wcag` in `framework`. Before, these ran when a page looked like one they apply to; now they run only when named.
-- New: `disable-checks` switches a check off, and the report says which were off.
-- The separate executive report is removed.
 
 ## Compliance hygiene checks
 
