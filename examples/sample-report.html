@@ -40,7 +40,12 @@
   h3 { margin:8px 0 6px; font-size:16px; }
   dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 12px; font-size:14px; }
   dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
-  .untested li { margin:4px 0; font-size:13px; word-break:break-word; }
+  .untested { list-style:none; padding:0; }
+  .untested li { margin:12px 0; font-size:13px; word-break:break-word; }
+  .controls { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; align-items:baseline; }
+  .kind { min-width:58px; color:var(--muted); font-size:12px; }
+  .control { padding:1px 8px; border:1px solid var(--line); border-radius:6px; font-size:12px; }
+  .control em { color:var(--muted); font-style:normal; }
   .pages { font-size:12px; word-break:break-all; columns:2; margin-top:4px; }
   .passed { font-size:12.5px; }
   .tag { padding:1px 8px; border:1px solid var(--line); border-radius:999px; font-size:11px; font-weight:700; margin-right:6px; }
@@ -79,7 +84,7 @@
     <div class="brand"><svg class="mark held" width="20" height="24" viewBox="0 0 150 182" aria-hidden="true"><path class="water" d="M10 61H61V171C35 158 10 132 10 92ZM89 127H141C135 147 115 163 89 171Z"/><rect class="door" x="66" y="27" width="18" height="147"/><path class="edge" d="M75 5 145 30V92C145 135 115 163 75 177 35 163 5 135 5 92V30Z" fill="none" stroke-width="10" stroke-linejoin="round"/></svg>Bydor &middot; Release Gate</div>
     <h1>Security &amp; Production Readiness Report</h1>
     <div class="meta"><b>Target:</b> http://localhost:3000/ &middot; <b>Pages scanned:</b> 1<br>
-      <b>Scanned:</b> 2026-12-28 23:04:45 UTC &middot; <b>Duration:</b> 1.2s &middot; <b>Fail on:</b> critical</div>
+      <b>Scanned:</b> 2026-12-29 20:59:24 UTC &middot; <b>Duration:</b> 1.3s &middot; <b>Fail on:</b> critical</div>
   </div>
   <div class="actions">
     <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
@@ -206,6 +211,6 @@
     <p class="passed">No high-confidence DOM XSS or postMessage sinks found <code>dom/ok</code> &middot; Passed header/exposure checks <code>headers/ok</code> &middot; Layout OK at desktop 1440x900 <code>layout/ok-desktop</code></p>
   </section>
 
-<section class="group"><h2 class="gh">Not tested: buttons and forms</h2><p class="scope">Bydor did not click any button or send any form, because that could change data or lead away from the page. What happens after them was not checked. If one opens a screen with its own address, scan that address. Cards, rows and other clickable things that are not marked up as buttons are not listed.</p><ul class="untested"><li><b>/</b> Buttons (1): “Buy now - this button is 640px wide and overflows on mobile”.</li></ul></section>
+<section class="group"><h2 class="gh">Not tested: buttons and forms</h2><p class="scope">Bydor did not click any button or send any form, because that could change data or lead away from the page. What happens after them was not checked. If one opens a screen with its own address, scan that address. Cards, rows and other clickable things that are not marked up as buttons are not listed.</p><ul class="untested"><li><b>/</b><div class="controls"><span class="kind">Buttons</span><span class="control">Buy now - this button is 640px wide and overflows on mobile</span></div></li></ul></section>
 <footer>Bydor ran as an outside-in, black-box check against the target URL only. It did not access your source code, repository or infrastructure, and it sends no telemetry or analytics anywhere. This report is a single offline file with no external resources; secrets shown above are redacted.<br>Hosted Bydor (bydor.dev) is coming soon: join the 6-month free early-access list &middot; <a href="mailto:support@prvzconsulting.com?subject=Bydor%20SMB%20Early%20Adopter%20Beta">support@prvzconsulting.com</a> &middot; <a href="https://github.com/prvzconsulting/bydor">github.com/prvzconsulting/bydor</a></footer>
 </div></body></html>

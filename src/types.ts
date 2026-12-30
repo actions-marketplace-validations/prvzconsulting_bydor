@@ -105,6 +105,8 @@ export interface BaselineSummary {
   /** Critical and warning findings. */
   new: number;
   known: number;
+  /** Set when this run and the baseline did not load the same pages: how many are only in one of them. */
+  pagesDiffer?: { added: number; missing: number };
   /** What became of the places the baseline lists. */
   entries: { rule: string; severity: 'critical' | 'warning'; state: BaselineState; places: number; pages: string[] }[];
   /** A person's statement that they fixed things. Printed only against places Bydor did not recheck. */

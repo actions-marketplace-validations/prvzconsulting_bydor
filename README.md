@@ -1,4 +1,4 @@
-# Bydor
+# <img src="examples/bydor-mark.svg" width="40" height="40" alt=""> Bydor
 
 An outside-in, black-box **Security & Production Readiness release gate**, delivered as a zero-Docker GitHub Action and CLI (Node.js 22+ and Playwright). Point it at a live URL. It sends no telemetry. It contacts your target, any login page or webhook you configure, and the GitHub API for PR comments; the browser also loads the third-party assets your page embeds.
 
@@ -29,7 +29,7 @@ Bydor follows links and never clicks a button or sends a form, because that coul
 
 > **/checkout** Buttons (2): “Pay”, “Decline”. Forms (1): “Finance”.
 
-If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
+Each one is named once, with the pages it is on. Four or more names that start with the same word are folded into one entry with their number, such as “Upvote …” ×58; the JSON report keeps every name, page by page. If one of them opens a screen with its own address, scan that address. Only buttons and forms marked up as such are listed, not clickable cards or rows.
 
 ## Secret detection
 
@@ -151,7 +151,7 @@ npm run test:local -- https://preview.example.com --framework web --max-pages 10
 - **What fails** follows `fail-on`, counting only new critical and warning problems. A second problem of the same kind on a page is new, and so is a warning that became critical.
 - **Pull requests** read the file from the target branch, so a pull request cannot add its own problem and pass. Changing the file takes effect once it is merged. This applies to `pull_request` and merge queue events; other events, such as `deployment_status`, read the checked-out file. A pull request can still edit the workflow itself, so protect that with review.
 - **The certificate judges the run on its own.** Known problems that are still there count, so a run can pass the gate while its certificate says Blocked, and it says why.
-- **Reports** mark findings New or Known, and say of each baseline rule whether it is still present, not found in this scan, or not rechecked (page not scanned, check off, or a page that would not load). "Not found" is not proof of a fix.
+- **Reports** mark findings New or Known, and say of each baseline rule whether it is still present, not found in this scan, or not rechecked (page not scanned, check off, or a page that would not load). CORS, API and two-account problems belong to the whole site but depend on which pages were loaded, so they read “not found” only when every page of the baseline was loaded again. When the two runs did not load the same pages, every report says so, because a problem marked new may only be on a page the baseline never loaded. "Not found" is not proof of a fix.
 - **Confirming fixes.** `--confirm-fixed "Your Name"` (Action input `confirm-fixed`) prints your statement, marked as not verified by Bydor, only against what was not rechecked.
 - **Public repositories:** anyone can read the file, including which pages have which kind of problem, and a hash of predictable text can be guessed. Fix serious problems rather than recording them.
 
@@ -192,15 +192,6 @@ npm run test:local -- https://staging.example.com --framework web --openapi http
 For the unauthenticated test, headers in `--headers` whose names look like credentials (`Authorization`, `Cookie`, or containing API key, access key, secret, token, session or JWT) are removed. A credential under any other name would still be sent. Form login and `--auth-state` sessions apply to the browser only, not to spec endpoint requests.
 
 **Read-only limits.** API QA only sends `GET` to the operations in the document, so authorization on write operations is **not** tested. To check authenticated responses, pass a test credential with `--headers` (Action input `extra-headers`).
-
-## Upgrading from 1.1 or earlier
-
-Version 1.2.0 changed what runs:
-
-- `framework` is **required**. There is no auto-detection: name `web`, `salesforce`, `fiori`, `ai`, `hipaa`, `pci`, `gdpr`, `wcag`, or a comma list. A workflow without it fails with a message saying so.
-- The `compliance` input and `--compliance` flag are **removed**. Put `hipaa`, `pci`, `gdpr` or `wcag` in `framework`. Before, these ran when a page looked like one they apply to; now they run only when named.
-- New: `disable-checks` switches a check off, and the report says which were off.
-- The separate executive report is removed.
 
 ## Compliance hygiene checks
 

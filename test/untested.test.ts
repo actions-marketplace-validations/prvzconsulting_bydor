@@ -60,3 +60,12 @@ test('e2e: visible buttons and forms are listed, and nothing is clicked or sent'
     server.close();
   }
 });
+
+test('controls are named once with their pages, and look-alikes are one entry with their number', () => {
+  const pages = ['/', '/a', '/b', '/c', '/d'].map((p) => `http://a.test${p}`);
+  const cookie = ['“[ ACCEPT ]”', '“[ DECLINE ]”'];
+  const votes = ['“Upvote one” ×2', '“Upvote two”', '“Upvote three”', '“Upvote four”'];
+  const rows = untestedPages(result(pages.map((page, i) => ({ page, buttons: i === 0 ? [...votes, '“Sell one”'] : cookie, forms: [] })), pages), (u) => new URL(u).pathname);
+  assert.deepEqual(rows.map((r) => [r.where, r.buttons]), [['4 pages: /a, /b, /c and 1 more', cookie], ['/', ['“Upvote …” ×5', '“Sell one”']]]);
+  assert.match(untestedText(rows[1]), /^Buttons \(6\)/);
+});

@@ -1,3 +1,4 @@
+import { baselineLines } from '../src/baseline-text';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -87,6 +88,29 @@ test('baseline: site-wide problems are matched whatever pages a crawl picked', (
   const csp = (page: string) => finding('headers/csp-missing', 'warning', ['No CSP'], [`${HOST}${page}`], 'headers');
   const r = compareWithBaseline(scanOf([csp('/b')], HOST, [`${HOST}/b`]), toBaseline(scanOf([csp('/a')], HOST, [`${HOST}/a`, `${HOST}/b`])));
   assert.equal(r.findings[0].baseline, 'known');
+});
+
+test('baseline: an API problem is not gone while an earlier page was not loaded again', () => {
+  const pages = [`${HOST}/`, `${HOST}/two`];
+  const base = toBaseline(scanOf([finding('api/cache-or-nosniff', 'warning', ['Missing on: x'], [`${HOST}/api/a`], 'api-qa'),
+    finding('cors/wildcard', 'warning', ['any origin'], [`${HOST}/api/a`], 'cors'), finding('headers/csp-missing', 'warning', ['No CSP'], [`${HOST}/`], 'headers')], HOST, pages));
+  const ran = { checksRun: ['headers', 'layout', 'cors', 'api-qa'] };
+  const fewer = compareWithBaseline(scanOf([], HOST, [`${HOST}/`], ran), base);
+  assert.deepEqual(states(fewer), ['api/cache-or-nosniff:not-rechecked:1', 'cors/wildcard:not-rechecked:1', 'headers/csp-missing:not-found:1']);
+  const all = ['api/cache-or-nosniff:not-found:1', 'cors/wildcard:not-found:1', 'headers/csp-missing:not-found:1'];
+  assert.deepEqual(states(compareWithBaseline(scanOf([], HOST, [...pages, `${HOST}/new`], ran), base)), all);
+  const refused = compareWithBaseline(scanOf([finding('layout/access-refused', 'warning', ['403'], [`${HOST}/two`], 'layout')], HOST, pages, ran), base);
+  assert.ok(states(refused).includes('api/cache-or-nosniff:not-rechecked:1'));
+});
+
+test('baseline: a run with other pages says it does not match', () => {
+  const api = finding('api/cache-or-nosniff', 'warning', ['Missing on: x'], [`${HOST}/api/a`], 'api-qa');
+  const base = toBaseline(scanOf([], HOST, [`${HOST}/`, `${HOST}/two`]));
+  const said = (pages: string[], findings: Finding[] = []) => baselineLines(compareWithBaseline(scanOf(findings, HOST, pages), base)).find((l) => l.includes('does not match'));
+  assert.equal(said([`${HOST}/`, `${HOST}/two`]), undefined);
+  assert.equal(said([`${HOST}/`]), "This run does not match the baseline's pages: 1 page in it was not loaded now.");
+  assert.equal(said([`${HOST}/`, `${HOST}/two`, `${HOST}/a`, `${HOST}/b`], [api]),
+    "This run does not match the baseline's pages: 2 pages loaded now are not in it. A problem marked new may have been there before.");
 });
 
 test('baseline: gone is only said for what was looked at again', () => {

@@ -32,6 +32,8 @@ const PAGE_HEADER_RULES = new Set(['headers/exposed-sourcemap', 'headers/private
 const siteWide = (rule: string) => /^(?:cors|api|access)\//.test(rule) || (rule.startsWith('headers/') && !PAGE_HEADER_RULES.has(rule));
 /** Desktop and phone results of one layout problem are one rule. */
 const ruleOf = (id: string) => id.replace(/^(layout\/.+)-(?:desktop|mobile)$/, '$1');
+/** Site-wide, but only seen if a page that makes the call is loaded. Headers come with every start page. */
+const fromPageCalls = (rule: string) => /^(?:cors|api|access)\//.test(rule);
 const rank = (s: Severity) => (s === 'critical' ? 2 : s === 'warning' ? 1 : 0);
 /** A finding that says Bydor itself fell short is never accepted as known. */
 const canBeKnown = (f: Finding) => rank(f.severity) > 0 && f.id !== 'scan/failed' && !f.id.endsWith('/check-error');
@@ -183,8 +185,13 @@ export function compareWithBaseline(result: ScanResult, baseline: Baseline, conf
   const unread = new Set(result.findings.filter((f) => /^layout\/(?:main-status|access-refused|page-unreachable)$/.test(f.id))
     .flatMap((f) => f.routes ?? []).map((url) => pagePath(url, origins)));
   const screens = result.screens ?? ['desktop', 'mobile'];
+  const read = (page: string) => scannedNow.has(page) && !unread.has(page);
+  const missing = baseline.pages.filter((p) => !read(p)).length;
+  const added = [...scannedNow].filter((p) => !scannedBefore.has(p)).length;
+  const everyPageAgain = !missing;
   const rechecked = (e: BaselineEntry) => (!e.check || !result.checksRun || result.checksRun.includes(e.check))
-    && (e.page === SITE || (scannedNow.has(e.page) && !unread.has(e.page)))
+    // Which page made the call is not kept, so only reading every earlier page again can show it has gone.
+    && (e.page === SITE ? !fromPageCalls(e.rule) || everyPageAgain : read(e.page))
     && !(baseline.signedIn && !result.signedIn)
     && !(e.rule.startsWith('layout/') && baseline.screens.some((s) => !screens.includes(s as 'desktop' | 'mobile')));
 
@@ -208,6 +215,7 @@ export function compareWithBaseline(result: ScanResult, baseline: Baseline, conf
       savedAt: baseline.savedAt, bydor: baseline.bydor, ...(baseline.bydor !== current ? { currentBydor: current } : {}),
       new: findings.filter((f) => f.baseline === 'new').length, known: findings.filter((f) => f.baseline === 'known').length,
       entries: [...rows.values()],
+      ...(added || missing ? { pagesDiffer: { added, missing } } : {}),
       ...(by ? { confirmed: { by, date: now.toISOString().slice(0, 10) } } : {}),
     },
   };

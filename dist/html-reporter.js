@@ -85,7 +85,12 @@ function untestedBlock(result) {
     const rows = (0, untested_1.untestedPages)(result, (u) => (0, reporter_1.routeLabel)(u, result.targetUrl));
     if (!rows.length)
         return '';
-    return `<section class="group"><h2 class="gh">${untested_1.NOT_TESTED_TITLE}</h2><p class="scope">${esc(untested_1.NOT_TESTED_NOTE)}</p><ul class="untested">${rows.map((r) => `<li><b>${esc(r.where)}</b> ${esc((0, untested_1.untestedText)(r))}</li>`).join('')}</ul></section>`;
+    // One tag per control, so a long list can be read at a glance.
+    const tags = (title, names) => (names.length ? `<div class="controls"><span class="kind">${title}</span>${names.map((n) => {
+        const [, name, times] = /^“?(.*?)”?(?: ×(\d+))?$/.exec(n);
+        return `<span class="control">${esc(name)}${times ? ` <em>×${times}</em>` : ''}</span>`;
+    }).join('')}</div>` : '');
+    return `<section class="group"><h2 class="gh">${untested_1.NOT_TESTED_TITLE}</h2><p class="scope">${esc(untested_1.NOT_TESTED_NOTE)}</p><ul class="untested">${rows.map((r) => `<li><b>${esc(r.where)}</b>${tags('Buttons', r.buttons)}${tags('Forms', r.forms)}</li>`).join('')}</ul></section>`;
 }
 function generateHtmlReport(input, targetUrl, failOn, options = {}) {
     // The PDF certificate is rendered from this HTML, so masking here covers both.
@@ -188,7 +193,12 @@ function generateHtmlReport(input, targetUrl, failOn, options = {}) {
   h3 { margin:8px 0 6px; font-size:16px; }
   dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 12px; font-size:14px; }
   dt { color:var(--muted); font-weight:600; } dd { margin:0; word-break:break-word; white-space:pre-line; }
-  .untested li { margin:4px 0; font-size:13px; word-break:break-word; }
+  .untested { list-style:none; padding:0; }
+  .untested li { margin:12px 0; font-size:13px; word-break:break-word; }
+  .controls { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; align-items:baseline; }
+  .kind { min-width:58px; color:var(--muted); font-size:12px; }
+  .control { padding:1px 8px; border:1px solid var(--line); border-radius:6px; font-size:12px; }
+  .control em { color:var(--muted); font-style:normal; }
   .pages { font-size:12px; word-break:break-all; columns:2; margin-top:4px; }
   .passed { font-size:12.5px; }
   .tag { padding:1px 8px; border:1px solid var(--line); border-radius:999px; font-size:11px; font-weight:700; margin-right:6px; }

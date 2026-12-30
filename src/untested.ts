@@ -67,18 +67,47 @@ export function pageControls(screens: Controls[], scrub: (s: string) => string):
   return { buttons: merge(screens.map((s) => s.buttons)), forms: merge(screens.map((s) => s.forms)) };
 }
 
-/** What every page shares (a header, a footer) is named once, so each page lists only its own. */
+const times = (l: string): number => Number(/ ×(\d+)$/.exec(l)?.[1] ?? 1);
+
+/** Four or more names that start with the same word, such as one “Upvote …” per product, are one entry with their number. */
+function families(names: string[]): string[] {
+  const first = (l: string) => /^“(\p{L}{3,}) /u.exec(l)?.[1];
+  const groups = new Map<string, string[]>();
+  for (const name of names) {
+    const key = first(name) ?? name;
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  }
+  return [...groups].flatMap(([key, list]) => (list.length < 4 ? list : [`“${key} …” ×${list.reduce((n, l) => n + times(l), 0)}`]));
+}
+
+const NAMED = 3;
+
+/** Each button and form is named once, with every page it is on. Controls found on the same pages share a row. */
 export function untestedPages(result: Pick<ScanResult, 'notClicked' | 'pages'>, pageLabel: (url: string) => string): { where: string; buttons: string[]; forms: string[] }[] {
   const all: UntestedPage[] = result.notClicked ?? [];
-  const everywhere = (key: 'buttons' | 'forms') => new Set(result.pages.length > 1 && all.length === result.pages.length
-    ? all[0][key].filter((n) => all.every((p) => p[key].includes(n))) : []);
-  const shared = { buttons: everywhere('buttons'), forms: everywhere('forms') };
-  const rows = all.map((p) => ({ where: pageLabel(p.page), buttons: p.buttons.filter((n) => !shared.buttons.has(n)), forms: p.forms.filter((n) => !shared.forms.has(n)) }));
-  return [{ where: 'Every page', buttons: [...shared.buttons], forms: [...shared.forms] }, ...rows].filter((r) => r.buttons.length || r.forms.length);
+  const rows = new Map<string, { pages: number[]; buttons: string[]; forms: string[] }>();
+  for (const key of ['buttons', 'forms'] as const) {
+    const seen = new Map<string, number[]>();
+    all.forEach((page, i) => page[key].forEach((name) => seen.set(name, [...(seen.get(name) ?? []), i])));
+    for (const [name, pages] of seen) {
+      const row = rows.get(pages.join()) ?? { pages, buttons: [], forms: [] };
+      row[key].push(name);
+      rows.set(pages.join(), row);
+    }
+  }
+  const where = (pages: number[]) => {
+    if (pages.length === result.pages.length && pages.length > 1) return 'Every page';
+    const names = pages.map((i) => pageLabel(all[i].page));
+    if (names.length === 1) return names[0];
+    return `${names.length} pages: ${names.slice(0, NAMED).join(', ')}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ''}`;
+  };
+  // What is on the most pages comes first.
+  return [...rows.values()].sort((a, b) => b.pages.length - a.pages.length || a.pages[0] - b.pages[0])
+    .map((r) => ({ where: where(r.pages), buttons: families(r.buttons), forms: families(r.forms) }));
 }
 
 /** `Buttons (2): “Pay”, “Decline”. Forms (1): “Finance”.` */
 export function untestedText(row: Controls): string {
-  const count = (list: string[]) => list.reduce((n, l) => n + Number(/ ×(\d+)$/.exec(l)?.[1] ?? 1), 0);
+  const count = (list: string[]) => list.reduce((n, l) => n + times(l), 0);
   return [row.buttons.length ? `Buttons (${count(row.buttons)}): ${row.buttons.join(', ')}.` : '', row.forms.length ? `Forms (${count(row.forms)}): ${row.forms.join(', ')}.` : ''].filter(Boolean).join(' ');
 }
